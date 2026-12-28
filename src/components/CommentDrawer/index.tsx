@@ -1,7 +1,8 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
-import { Button, Drawer, Image, Input, Segmented, Spin, message } from 'antd';
+import { Button, Drawer, Input, Segmented, Spin, message } from 'antd';
 import type { TextAreaRef } from 'antd/es/input/TextArea';
-import { LikeFilled, LikeOutlined, UserOutlined } from '@ant-design/icons';
+import { LikeFilled, LikeOutlined } from '@ant-design/icons';
+import { CommentImages, CommentAvatar } from './CommentMedia';
 import type { ParaComment } from '@/types';
 import * as api from '@/services/api';
 import { useAccount } from '@/stores/account';
@@ -48,34 +49,6 @@ function CommentText({ text }: { text: string }) {
           : part,
       )}
     </>
-  );
-}
-
-const IMAGE_BOX = 200;
-
-/** 评论配图：按原比例缩到 200px 以内，点击看原图 */
-function CommentImages({ images }: { images: ParaComment['images'] }) {
-  if (!images?.length) return null;
-  return (
-    <div className="cmt-images">
-      <Image.PreviewGroup>
-        {images.map((im) => {
-          const scale = im.width && im.height ? Math.min(1, IMAGE_BOX / im.width, IMAGE_BOX / im.height) : 0;
-          return (
-            <Image
-              key={im.url}
-              className="cmt-image"
-              src={im.thumb}
-              preview={{ src: im.url }}
-              width={scale ? Math.round(im.width * scale) : undefined}
-              height={scale ? Math.round(im.height * scale) : undefined}
-              referrerPolicy="no-referrer"
-              alt=""
-            />
-          );
-        })}
-      </Image.PreviewGroup>
-    </div>
   );
 }
 
@@ -135,15 +108,10 @@ function LikeButton({ c }: { c: ParaComment }) {
 
 function CommentItem({ c, root, children }: { c: ParaComment; root: ParaComment; children?: React.ReactNode }) {
   const { bookAuthor, onReply } = useContext(Ctx);
-  const [avatarFailed, setAvatarFailed] = useState(false);
   const badges = novelCommentBadges(c, bookAuthor);
   return (
     <div className="cmt-item">
-      {c.avatar && !avatarFailed ? (
-        <img className="cmt-avatar" src={c.avatar} referrerPolicy="no-referrer" alt="" onError={() => setAvatarFailed(true)} />
-      ) : (
-        <span className="cmt-avatar cmt-avatar-empty"><UserOutlined /></span>
-      )}
+      <CommentAvatar url={c.avatar} />
       <div className="cmt-main">
         <div className="cmt-user">
           <span className="cmt-name">{c.userName}</span>
