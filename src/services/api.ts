@@ -21,6 +21,7 @@ const noopSettings = () => Promise.resolve({
 const fallback: NativeAPI = {
   search: noop,
   bookDetail: noopNull,
+  bookScore: () => Promise.resolve(''),
   chapters: noopArr,
   chapterContent: () => Promise.resolve({ content: '', fontCss: '' }),
   offlineStart: () => Promise.reject(new Error('请在桌面客户端中下载离线')),
@@ -101,6 +102,7 @@ const api = isTauri() ? native : fallback;
 
 export const search = api.search.bind(api);
 export const bookDetail = api.bookDetail.bind(api);
+export const bookScore = api.bookScore.bind(api);
 export const chapters = api.chapters.bind(api);
 export const chapterContent = api.chapterContent.bind(api);
 export const offlineStart = api.offlineStart.bind(api);

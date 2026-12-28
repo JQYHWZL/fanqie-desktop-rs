@@ -4,6 +4,8 @@
 interface NativeAPI {
   search(query: string, page?: number): Promise<import('./types').SearchResult>;
   bookDetail(bookId: string): Promise<import('./types').Book | null>;
+  /** App 里的评分，如 9.8；没有评分返回空串 */
+  bookScore(bookId: string, title: string): Promise<string>;
   chapters(bookId: string): Promise<import('./types').Chapter[]>;
   chapterContent(itemId: string, prefetch?: boolean): Promise<import('./types').ChapterContent>;
   /** 开始或继续离线下载整本书，后台进行，立刻返回当前状态 */

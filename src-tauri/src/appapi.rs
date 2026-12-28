@@ -787,6 +787,7 @@ impl AppApi {
                     "status": if str_of(&b["creation_status"]) == "0" { "已完结" } else { "连载中" },
                     "latestChapter": str_of(&b["last_chapter_title"]),
                     "comic": str_of(&b["genre"]) == "1",
+                    "score": str_of(&b["score"]),
                 })
             })
             .collect();

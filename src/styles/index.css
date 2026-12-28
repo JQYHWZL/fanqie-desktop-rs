@@ -1013,7 +1013,8 @@ body {
   font-size: 13px;
   color: var(--text-secondary);
   display: flex;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: 4px 16px;
 }
 
 .detail-desc {

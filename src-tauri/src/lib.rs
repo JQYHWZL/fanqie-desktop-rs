@@ -54,6 +54,14 @@ async fn api_book_detail(book_id: String) -> R<Value> {
     Ok(if detail.is_null() { offline::detail(&book_id).unwrap_or(detail) } else { detail })
 }
 
+/// 评分只有 App 接口下发，书页里没有：按书名搜一次，用书号对上再取。没搜到或没评分返回空串
+#[tauri::command]
+async fn api_book_score(api: Api<'_>, book_id: String, title: String) -> R<String> {
+    let found = api.search_books(&title).await?;
+    let score = found["books"].as_array().and_then(|a| a.iter().find(|b| str_of(&b["id"]) == book_id)).map(|b| str_of(&b["score"]));
+    Ok(score.filter(|s| s.parse::<f64>().map_or(false, |n| n > 0.0)).unwrap_or_default())
+}
+
 #[tauri::command]
 async fn api_chapters(book_id: String) -> R<Value> {
     let mut chapters = webapi::get_chapters(&book_id).await;
@@ -563,6 +571,7 @@ macro_rules! handlers {
         tauri::generate_handler![
             api_search,
             api_book_detail,
+            api_book_score,
             api_chapters,
             api_chapter_content,
             offline_start,
@@ -718,7 +727,7 @@ mod ipc_test {
 
         // 命令 → 第一个必填参数（前端传的名字）
         let first_required = [
-            ("api_search", "query"), ("api_book_detail", "bookId"), ("api_chapters", "bookId"),
+            ("api_search", "query"), ("api_book_detail", "bookId"), ("api_book_score", "bookId"), ("api_chapters", "bookId"),
             ("api_chapter_content", "itemId"), ("offline_start", "bookId"), ("offline_pause", "bookId"),
             ("offline_delete", "bookId"), ("offline_status", "bookId"), ("comment_stats", "itemId"), ("comment_list", "itemId"),
             ("comment_replies", "commentId"), ("comment_add", "itemId"), ("comment_reply", "itemId"),
@@ -737,6 +746,7 @@ mod ipc_test {
 
         // 后面几个参数名：补齐前面的，逐个核对
         let all = [
+            ("api_book_score", vec!["bookId", "title"]),
             ("comment_list", vec!["itemId", "bookId", "paraIndex"]),
             ("comment_add", vec!["itemId", "bookId", "paraIndex", "paraText", "text"]),
             ("comment_reply", vec!["itemId", "bookId", "paraIndex", "paraText", "rootId", "toUserId", "text"]),

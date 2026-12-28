@@ -13,6 +13,7 @@ const call = <T>(cmd: string, args?: Record<string, unknown>): Promise<T> =>
 export const native: NativeAPI = {
   search: (query, page) => call('api_search', { query, page }),
   bookDetail: (bookId) => call('api_book_detail', { bookId }),
+  bookScore: (bookId, title) => call('api_book_score', { bookId, title }),
   chapters: (bookId) => call('api_chapters', { bookId }),
   chapterContent: (itemId, prefetch) => call('api_chapter_content', { itemId, prefetch }),
   offlineStart: (bookId) => call('offline_start', { bookId }),
