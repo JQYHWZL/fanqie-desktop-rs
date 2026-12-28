@@ -141,7 +141,7 @@ pub fn save_bookmarks(book_id: &str, list: Value) -> Value {
 }
 
 fn default_moyu() -> Value {
-    json!({ "bounds": null, "opacity": 0, "fontSize": 15, "color": "dark" })
+    json!({ "bounds": null, "opacity": 0, "fontSize": 15, "color": "dark", "hideOnLeave": false })
 }
 
 /// 摸鱼窗口的位置、大小和外观，单独一个文件

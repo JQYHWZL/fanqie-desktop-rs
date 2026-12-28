@@ -2877,6 +2877,12 @@ html.moyu-window body {
   padding: 8px 12px;
   text-shadow: var(--moyu-shadow);
   cursor: default;
+  transition: opacity 0.15s;
+}
+
+/* 不能叫 hidden：会撞上 Tailwind 的 display: none，滚动位置跟着丢 */
+.moyu-body.text-off {
+  opacity: 0;
 }
 
 .moyu-body::-webkit-scrollbar {
@@ -2899,8 +2905,11 @@ html.moyu-window body {
   position: absolute;
   top: 6px;
   right: 6px;
+  max-width: calc(100% - 12px);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 2px;
   padding: 3px 4px;
   border-radius: 8px;

@@ -378,4 +378,6 @@ export interface MoyuPrefs {
   opacity: number;
   fontSize: number;
   color: 'light' | 'dark';
+  /** 鼠标移出窗口时隐藏正文，移回来再显示 */
+  hideOnLeave: boolean;
 }
