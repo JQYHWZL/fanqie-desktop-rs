@@ -12,7 +12,7 @@ interface Segment {
   paras: { text: string; line: number }[];
 }
 
-const DEFAULT_PREFS: MoyuPrefs = { bounds: null, opacity: 0, fontSize: 15, color: 'dark' };
+const DEFAULT_PREFS: MoyuPrefs = { bounds: null, opacity: 0, fontSize: 15, color: 'dark', hideOnLeave: false };
 const FONT_SIZE = { min: 12, max: 24 };
 // 用户一动手就不再自动对齐
 const USER_EVENTS = ['wheel', 'keydown', 'pointerdown'] as const;
@@ -26,6 +26,8 @@ export default function Moyu() {
   const [font, setFont] = useState({ family: FONTS[0].css, lineHeight: 1.8 });
   const [segments, setSegments] = useState<Segment[]>([]);
   const [hover, setHover] = useState(false);
+  // 只在鼠标真的离开过之后才藏字，刚打开窗口时鼠标还没进来，正文要看得见
+  const [left, setLeft] = useState(false);
   const chaptersRef = useRef<Chapter[]>([]);
   const loadingNext = useRef(false);
   // 视口顶部读到哪一章哪一段，退出时交给主窗口
@@ -150,16 +152,18 @@ export default function Moyu() {
   };
 
   const light = prefs.color === 'light';
+  // 藏字时整窗可能全透明，部分系统会让全透明的窗口收不到鼠标，留一点肉眼看不出的底色
+  const opacity = prefs.hideOnLeave ? Math.max(prefs.opacity, 0.01) : prefs.opacity;
 
   return (
     <div
       className={`moyu${light ? ' light' : ''}`}
-      style={{ background: light ? `rgba(20, 20, 19, ${prefs.opacity})` : `rgba(250, 249, 245, ${prefs.opacity})` }}
-      onMouseEnter={() => setHover(true)}
-      onMouseLeave={() => setHover(false)}
+      style={{ background: light ? `rgba(20, 20, 19, ${opacity})` : `rgba(250, 249, 245, ${opacity})` }}
+      onMouseEnter={() => { setHover(true); setLeft(false); }}
+      onMouseLeave={() => { setHover(false); setLeft(true); }}
     >
       <div
-        className="moyu-body"
+        className={`moyu-body${prefs.hideOnLeave && left ? ' text-off' : ''}`}
         ref={bodyRef}
         onScroll={onScroll}
         onPointerDown={dragWindow('move')}
@@ -187,6 +191,12 @@ export default function Moyu() {
         />
         <button title="切换文字颜色" onClick={() => updatePrefs({ color: light ? 'dark' : 'light' })}>
           {light ? '浅字' : '深字'}
+        </button>
+        <button
+          title="鼠标移开时是否隐藏文字"
+          onClick={() => updatePrefs({ hideOnLeave: !prefs.hideOnLeave })}
+        >
+          {prefs.hideOnLeave ? '移开隐藏' : '文字常显'}
         </button>
         <button
           title="缩小字号"

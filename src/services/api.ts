@@ -83,8 +83,8 @@ const fallback: NativeAPI = {
   openMoyu: () => Promise.resolve(),
   closeMoyu: () => Promise.resolve(),
   startMoyuDrag: () => Promise.resolve(),
-  getMoyuPrefs: () => Promise.resolve({ bounds: null, opacity: 0, fontSize: 15, color: 'dark' as const }),
-  saveMoyuPrefs: (patch) => Promise.resolve({ bounds: null, opacity: 0, fontSize: 15, color: 'dark' as const, ...patch }),
+  getMoyuPrefs: () => Promise.resolve({ bounds: null, opacity: 0, fontSize: 15, color: 'dark' as const, hideOnLeave: false }),
+  saveMoyuPrefs: (patch) => Promise.resolve({ bounds: null, opacity: 0, fontSize: 15, color: 'dark' as const, hideOnLeave: false, ...patch }),
   onMoyuExit: () => () => {},
   // 浏览器里预览时退回网页全屏
   isFullScreen: () => Promise.resolve(!!document.fullscreenElement),
