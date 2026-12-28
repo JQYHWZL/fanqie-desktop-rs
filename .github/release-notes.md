@@ -1,9 +1,13 @@
 ## 更新内容
 
+### 新功能
+
+- **摸鱼小窗可以在鼠标移开时隐藏文字**：把鼠标移进小窗，点工具条上的「文字常显」，切成「移开隐藏」。之后鼠标一离开，文字就看不见了；移回来还在刚才读到的地方。默认不隐藏，选过一次会记住（[d06f7b7](https://github.com/MoYiC6/fanqie-desktop/commit/d06f7b7)，[#46](https://github.com/MoYiC6/fanqie-desktop/issues/46)）
+- **书籍详情页显示在读人数和评分**：有些书查不到评分，查不到就不显示（[9d37f99](https://github.com/MoYiC6/fanqie-desktop/commit/9d37f99)，[#46](https://github.com/MoYiC6/fanqie-desktop/issues/46)）
+
 ### 问题修复
 
-- **长时间阅读后正文一直回退成网页试读**：连续读二十分钟左右，会提示"设备注册次数已达上限"，之后每章都只剩试读内容，只能重启应用。现在每次成功取到正文就会重新计数，不用再重启；阅读和后台预取同时换设备时也不会重复注册（[f730e4e](https://github.com/MoYiC6/fanqie-desktop/commit/f730e4e)，[#42](https://github.com/MoYiC6/fanqie-desktop/issues/42)）
-- **macOS 上系统已信任的 HTTPS 证书仍报 UnknownIssuer**：公司网络或代理装了自己的根证书时，系统钥匙串里已经信任，应用里请求仍然失败。现在 macOS 版改用系统钥匙串里信任的根证书来校验（[c2cd9c3](https://github.com/MoYiC6/fanqie-desktop/commit/c2cd9c3)，[#41](https://github.com/MoYiC6/fanqie-desktop/pull/41)，感谢 @HenryKamg）
+- **Windows 上段评里的图片和部分头像显示不出来**：这些图片是 HEIC 格式，Windows 版原先打不开，配图是空的，头像变成默认图标。现在能正常显示，点开也能看大图（[ce67cef](https://github.com/MoYiC6/fanqie-desktop/commit/ce67cef)，[#47](https://github.com/MoYiC6/fanqie-desktop/pull/47)，感谢 @3255762055）
 
 > 1.2.1 及以后的版本会在应用内自动更新到这一版；1.2.0 及更早版本需要手动下载安装一次。
 
