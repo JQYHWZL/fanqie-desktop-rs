@@ -9,7 +9,7 @@ export interface Book {
   wordCount: number;
   status: '连载中' | '已完结';
   latestChapter: string;
-  /** App 榜单里带的「xx 人在读」原始数，网页接口没有这个字段 */
+  /** 「xx 人在读」的原始数，App 榜单和书籍详情里有，其他来源没有 */
   readCount?: number;
   /** 漫画（番茄接口 genre 为 1）；旧数据没有这个字段，按小说算 */
   comic?: boolean;

@@ -191,7 +191,14 @@ async fn get_page_state(book_id: &str) -> R<Value> {
 
 pub async fn get_book_detail(book_id: &str) -> Value {
     match get_page_state(book_id).await {
-        Ok(state) => normalize_web_book(&state["page"]).unwrap_or(Value::Null),
+        Ok(state) => {
+            let page = &state["page"];
+            let mut book = normalize_web_book(page).unwrap_or(Value::Null);
+            if !book.is_null() && truthy(&page["readCount"]) {
+                book["readCount"] = page["readCount"].clone();
+            }
+            book
+        }
         Err(e) => {
             crate::applog!("BookDetail error: {e}");
             Value::Null

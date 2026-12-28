@@ -1,13 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { ArrowLeftOutlined } from '@ant-design/icons';
+import { bookScore } from '@/services/api';
 import { loadCatalog, peekCatalog } from '@/services/catalog';
 import { useBookshelf } from '@/stores/bookshelf';
 import { OfflineButton, OfflineHints } from '@/components/OfflineActions';
+import { readCountText } from '@/pages/Home/format';
 import type { Book, Chapter } from '@/types';
 
 // 从正文退回来要落在原来的位置，别又滚到顶部
 const scrollMemo = new Map<string, number>();
+// 查过的评分，来回进出详情页不重复请求；查失败的不记
+const scoreMemo = new Map<string, string>();
 
 export default function BookDetail() {
   const { id } = useParams<{ id: string }>();
@@ -18,6 +22,7 @@ export default function BookDetail() {
   const [chapters, setChapters] = useState<Chapter[]>([]);
   const [loading, setLoading] = useState(true);
   const [offlineErr, setOfflineErr] = useState('');
+  const [score, setScore] = useState('');
 
   const inShelf = id ? isInShelf(id) : false;
   const contentRef = useRef<HTMLDivElement>(null);
@@ -50,6 +55,23 @@ export default function BookDetail() {
       alive = false;
     };
   }, [id]);
+
+  // 评分要另发一次请求，后到后补，取不到就不显示，不挡详情
+  const title = book?.id === id ? book?.title : undefined;
+  useEffect(() => {
+    setScore((id && scoreMemo.get(id)) || '');
+    if (!id || !title || scoreMemo.has(id)) return;
+    let alive = true;
+    bookScore(id, title)
+      .then((s) => {
+        scoreMemo.set(id, s);
+        if (alive) setScore(s);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [id, title]);
 
   // 页面在布局的 .content 里滚动：内容铺好后恢复上次位置，滚动时记下
   useEffect(() => {
@@ -122,6 +144,8 @@ export default function BookDetail() {
             {book.wordCount > 0 && (
               <span>{(book.wordCount / 10000).toFixed(1)}万字</span>
             )}
+            {score && <span>评分 {score}</span>}
+            {!!book.readCount && <span>{readCountText(book.readCount)}</span>}
           </div>
           <p className="detail-desc">{book.description}</p>
           <div className="detail-actions">
