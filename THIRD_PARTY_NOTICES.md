@@ -40,3 +40,10 @@ Unless required by applicable law or agreed to in writing, software distributed
 under the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR
 CONDITIONS OF ANY KIND, either express or implied. See the License for the
 specific language governing permissions and limitations under the License.
+
+---
+
+The paragraph comment viewer uses [libheif-js 1.23.7](https://github.com/catdad-experiments/libheif-js)
+and its WebAssembly build of [libheif](https://github.com/strukturag/libheif) to decode HEIC images.
+The npm package includes the GNU Lesser General Public License v3 in
+`libheif-js/LICENSE` and the upstream notices in `libheif-js/libheif-wasm/LICENSE`.
