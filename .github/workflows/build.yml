@@ -55,7 +55,7 @@ jobs:
         include:
           - os: windows-latest
             label: win-x64
-          - os: macos-14
+          - os: macos-15
             label: mac-arm64
             triple: aarch64-apple-darwin
             bundles: app,dmg
