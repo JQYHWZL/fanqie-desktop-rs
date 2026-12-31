@@ -615,7 +615,7 @@ pub fn view_settings() -> String {
     } else {
         "<div class='migration'>未发现需要合并的旧版目录；当前数据目录与原版完全一致，直接覆盖 exe 即可无缝使用。</div>".into()
     };
-    let login_html = if crate::gate::logged_in() {
+    let login_html: String = if crate::gate::logged_in() {
         "<b>✅ 已登录番茄账号</b><p class='muted'>登录态保存在数据目录 account.json，可访问所有需要账号的内容。</p><button data-cmd='account_logout'>退出登录</button>".into()
     } else {
         "<b>🔒 未登录</b><p class='muted'>「新上架」「发现好书」及部分短剧/章节需要登录番茄账号，扫码即可解锁。</p><button class='primary' data-cmd='open_login'>扫码登录</button>".into()
