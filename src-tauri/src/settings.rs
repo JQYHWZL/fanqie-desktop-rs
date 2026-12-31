@@ -85,7 +85,7 @@ pub fn patch(updates: Value) -> R<Value> {
         }
     }
     if changed {
-        crate::store::save_settings(&legacy);
+        crate::store::save_settings(legacy);
     }
     write(&cfg)
 }

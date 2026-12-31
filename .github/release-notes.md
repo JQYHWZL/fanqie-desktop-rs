@@ -1,35 +1,22 @@
-## 更新内容
+## 番茄小说桌面版 · Rust 重写替代版
 
-### 新功能
+### 本次修复
 
-- **摸鱼小窗可以在鼠标移开时隐藏文字**：把鼠标移进小窗，点工具条上的「文字常显」，切成「移开隐藏」。之后鼠标一离开，文字就看不见了；移回来还在刚才读到的地方。默认不隐藏，选过一次会记住（[d06f7b7](https://github.com/MoYiC6/fanqie-desktop/commit/d06f7b7)，[#46](https://github.com/MoYiC6/fanqie-desktop/issues/46)）
-- **书籍详情页显示在读人数和评分**：有些书查不到评分，查不到就不显示（[9d37f99](https://github.com/MoYiC6/fanqie-desktop/commit/9d37f99)，[#46](https://github.com/MoYiC6/fanqie-desktop/issues/46)）
+- **短剧真正能播**：改用本地 `127.0.0.1` HTTP/1.1 解密代理输出 CENC MP4（Range 分片），不再依赖 Windows WebView2 不稳定的 `drama://` 自定义协议；保留弹幕、清晰度、倍速、选集与连播。
+- **搜索全量分页**：支持 `offset/count/search_id/passback`，按关键词累积去重并「加载更多」，小说与短剧均可翻页。
+- **登录门禁可见**：「新上架」「发现好书」及需要账号的正文/内容会明确提示并给出扫码登录入口，不再静默空白。
+- **本地小说下载**：整本或章节区间导出 TXT / Markdown / EPUB，带后台进度与取消，可配置保存目录。
+- **内置 Agent**：本地意图引擎开箱即用；配置 OpenAI 兼容 API Key 后支持多步工具调用（搜书、加书架、下载、读正文、短剧、登录检查）。
+- **数据透明 + 自动迁移**：设置页直接展示数据目录、迁移报告、下载目录与日志入口；覆盖原 exe 后沿用同一数据目录，并自动合并 Electron 旧版 / 便携版数据。
 
-### 问题修复
+### 直接覆盖安装（Windows）
 
-- **Windows 上段评里的图片和部分头像显示不出来**：这些图片是 HEIC 格式，Windows 版原先打不开，配图是空的，头像变成默认图标。现在能正常显示，点开也能看大图（[ce67cef](https://github.com/MoYiC6/fanqie-desktop/commit/ce67cef)，[#47](https://github.com/MoYiC6/fanqie-desktop/pull/47)，感谢 @3255762055）
+下载 `fanqie-desktop-*-win-x64.exe`（单文件便携版，已内嵌全部界面资源），关闭旧版后覆盖原 exe 即可，书架、阅读进度、登录态、离线书自动沿用与合并。也可使用 `fanqie-desktop-*-win-x64-setup.exe` 安装。
 
-> 1.2.1 及以后的版本会在应用内自动更新到这一版；1.2.0 及更早版本需要手动下载安装一次。
+### 首次打开
 
-## 下载
+未做代码签名：Windows SmartScreen 点「更多信息 → 仍要运行」；macOS 执行 `xattr -cr /Applications/番茄小说.app`；Linux 给 AppImage 加执行权限。
 
-| 系统 | 文件 |
-| --- | --- |
-| macOS（Apple 芯片） | `*-mac-arm64.dmg` |
-| macOS（Intel） | `*-mac-x64.dmg` |
-| Windows | `*-win-x64.exe` |
-| Linux | `*-linux-x86_64.AppImage` |
+### 免责声明
 
-## 首次打开
-
-安装包没有用 Apple / 微软的开发者证书签名，首次打开需要手动放行：
-
-- **macOS**：提示"无法验证开发者"时，在「系统设置 → 隐私与安全性」里点"仍要打开"。如果提示"已损坏，无法打开"，在终端执行 `xattr -cr /Applications/番茄小说.app`。
-- **Windows**：SmartScreen 拦截时，点"更多信息 → 仍要运行"。
-- **Linux**：执行 `chmod +x fanqie-desktop-*.AppImage` 后运行。
-
-装好之后不用再手动下载新版：应用启动时会检查更新，确认后在后台下载安装，重启即生效（v1.2.1 起）。
-
-## 免责声明
-
-本项目是非官方第三方客户端，仅供学习与技术研究，严禁商用。使用前请阅读 [免责声明](https://github.com/MoYiC6/fanqie-desktop/blob/main/DISCLAIMER.md)。
+非官方第三方客户端，仅供个人学习与技术研究，严禁商用。详见 DISCLAIMER.md。

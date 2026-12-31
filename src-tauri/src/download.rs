@@ -112,9 +112,9 @@ pub async fn start(
         return Err("缺少书号".into());
     }
     let format = match format.to_lowercase().as_str() {
-        "txt" | "md" | "markdown" | "epub" => {
-            if format.to_lowercase().starts_with("md") || format == "markdown" { "md" } else { format.to_lowercase() }
-        }
+        "txt" => "txt".to_string(),
+        "md" | "markdown" => "md".to_string(),
+        "epub" => "epub".to_string(),
         _ => return Err("不支持的格式，请选择 txt / md / epub".into()),
     };
     let dir = if dir_override.trim().is_empty() {
@@ -154,12 +154,12 @@ pub async fn start(
         return Err("没有取到章节目录，请检查网络或先登录番茄账号".into());
     }
     let from = if from <= 0 { 1 } else { from } as usize;
-    let to = if to <= 0 { all.len() } else { to.min(all.len() as i64) } as usize;
+    let to = (if to <= 0 { all.len() as i64 } else { to.min(all.len() as i64) }) as usize;
     if from > to {
         return Err("章节区间无效".into());
     }
     let selected = all[from - 1..to].to_vec();
-    let ext = if format == "markdown" { "md" } else { format };
+    let ext = format.clone();
     let file_name = format!("{}.{}", safe_filename(&title), ext);
     let id = format!("{}-{}", now_ms(), rand::random::<u32>() % 10000);
     let task = Arc::new(Mutex::new(Task {
@@ -167,7 +167,7 @@ pub async fn start(
         book_id: book_id.clone(),
         title: title.clone(),
         author: author.clone(),
-        format: ext.to_string(),
+        format: ext.clone(),
         dir: dir.clone(),
         file: file_name.clone(),
         total: selected.len(),
@@ -387,9 +387,9 @@ fn xml_escape(s: &str) -> String {
 fn build_zip(files: Vec<(String, Vec<u8>)>) -> Vec<u8> {
     let mut out = Vec::new();
     let mut central = Vec::new();
-    for (name, data) in files {
+    for (name, data) in &files {
         let name_b = name.as_bytes();
-        let crc = crc32(&data);
+        let crc = crc32(data);
         let offset = out.len() as u32;
         out.extend_from_slice(&0x0403_4b50u32.to_le_bytes()); // local header
         out.extend_from_slice(&20u16.to_le_bytes());          // version
@@ -403,7 +403,7 @@ fn build_zip(files: Vec<(String, Vec<u8>)>) -> Vec<u8> {
         out.extend_from_slice(&(name_b.len() as u16).to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());
         out.extend_from_slice(name_b);
-        out.extend_from_slice(&data);
+        out.extend_from_slice(data);
 
         central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
         central.extend_from_slice(&20u16.to_le_bytes());

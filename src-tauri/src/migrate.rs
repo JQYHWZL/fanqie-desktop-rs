@@ -56,13 +56,12 @@ fn write_json(path: &Path, value: &Value) {
     }
 }
 
+fn first_non_empty(a: String, b: String) -> String {
+    if a.is_empty() { b } else { a }
+}
+
 fn book_id(item: &Value) -> String {
-    let id = str_of(&item["book"]["id"]);
-    if !id.is_empty() {
-        id
-    } else {
-        str_of(&item["book_id"]).or_else(|| str_of(&item["id"]))
-    }
+    first_non_empty(str_of(&item["book"]["id"]), first_non_empty(str_of(&item["book_id"]), str_of(&item["id"])))
 }
 
 fn updated_at(item: &Value) -> String {
@@ -76,8 +75,9 @@ fn updated_at(item: &Value) -> String {
 }
 
 /// 合并书架：按书号去重，读写进度取时间戳较新的一条
-fn merge_shelf(dst: &mut Vec<Value>, src: &Value, report: &mut Report) {
+fn merge_shelf(dst: &mut Value, src: &Value, report: &mut Report) {
     let Value::Array(items) = src else { return };
+    let Some(dst) = dst.as_array_mut() else { return };
     for item in items {
         let id = book_id(item);
         if id.is_empty() {
@@ -96,9 +96,8 @@ fn merge_shelf(dst: &mut Vec<Value>, src: &Value, report: &mut Report) {
 }
 
 /// 合并设置：当前设置优先，只补齐缺失字段
-fn merge_settings(dst: &mut Map<String, Value>, src: &Value, report: &mut Report) {
-    let Value::Object(map) = src else { return };
-    for (k, v) in map {
+fn merge_settings(dst: &mut Map<String, Value>, src: &Map<String, Value>, report: &mut Report) {
+    for (k, v) in src {
         if !dst.contains_key(k) {
             dst.insert(k.clone(), v.clone());
             report.settings_merged += 1;
@@ -342,7 +341,7 @@ mod tests {
 
     #[test]
     fn 合并书架去重并按进度取新() {
-        let mut dst = vec![json!({ "book": { "id": "1" }, "updatedAt": "2025-01-01", "progress": 10 })];
+        let mut dst = json!([{ "book": { "id": "1" }, "updatedAt": "2025-01-01", "progress": 10 }]);
         let mut rep = Report::default();
         merge_shelf(
             &mut dst,
@@ -352,7 +351,7 @@ mod tests {
             ]),
             &mut rep,
         );
-        assert_eq!(dst.len(), 2);
+        assert_eq!(dst.as_array().map(|a| a.len()).unwrap_or(0), 2);
         assert_eq!(dst[0]["progress"], 99);
         assert_eq!(rep.books_merged, 2);
     }
@@ -361,7 +360,8 @@ mod tests {
     fn 设置合并不覆盖当前值() {
         let mut dst = serde_json::from_str::<Map<String, Value>>(r#"{"theme":"dark"}"#).unwrap();
         let mut rep = Report::default();
-        merge_settings(&mut dst, &json!({ "theme": "light", "fontSize": 20 }), &mut rep);
+        let src = serde_json::from_str::<Map<String, Value>>(r#"{"theme":"light","fontSize":20}"#).unwrap();
+        merge_settings(&mut dst, &src, &mut rep);
         assert_eq!(dst["theme"], "dark");
         assert_eq!(dst["fontSize"], 20);
         assert_eq!(rep.settings_merged, 1);

@@ -75,7 +75,8 @@ pub async fn books(api: &AppApi, query: &str, page: i64) -> Value {
             let v = crate::webapi::search(&query, page).await;
             let b = v["books"].as_array().cloned().unwrap_or_default();
             let more = v["hasMore"].as_bool().unwrap_or(false);
-            (b, more, offset + b.len() as i64, String::new(), String::new(), "web")
+            let next_offset = offset + b.len() as i64;
+            (b, more, next_offset, String::new(), String::new(), "web")
         }
     };
     // 网页兜底本身不支持偏移，第二页以后不再追加重复内容

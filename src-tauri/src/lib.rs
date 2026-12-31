@@ -247,7 +247,8 @@ async fn search_more(api: Api<'_>, query: String, page: i64) -> R<Value> {
 
 fn render_more_books(r: &Value, query: &str, page: i64) -> String {
     let books = r["books"].as_array().map(|a| a.as_slice()).unwrap_or(&[]);
-    let start = (page * settings::get_i64("searchPageSize", 20) as usize).min(books.len());
+    let page_size = settings::get_i64("searchPageSize", 20).max(1) as usize;
+    let start = ((page.max(0) as usize) * page_size).min(books.len());
     let slice = &books[start..];
     let mut out = slice.iter().map(ui_book_card).collect::<String>();
     if r["hasMore"].as_bool().unwrap_or(false) {
@@ -278,10 +279,10 @@ async fn search_more_drama(query: String, offset: u64) -> R<String> {
     let r = search::dramas(&query, offset).await;
     let items = r["items"].as_array().map(|a| a.as_slice()).unwrap_or(&[]);
     let mut out = items.iter().map(|d| {
-        let sid = ui::esc(&str_of(&d["series_id"]));
+        let sid = ui::esc(&str_of(&d["id"]));
         let title = ui::esc(&str_of(&d["title"]));
         let cover = ui::esc(&str_of(&d["cover"]));
-        let vid = ui::esc(&str_of(&d["vid"]));
+        let vid = ui::esc(&str_of(&d["firstVideoId"]));
         format!("<div class='drama-card' data-cmd='open_drama' data-series='{sid}' data-vid='{vid}'><div class='drama-cover'>{}</div><b>{title}</b></div>",
             if cover.is_empty() { "<div class='no-cover'>剧</div>".into() } else { format!("<img src=\"{cover}\" loading=\"lazy\" alt=\"\">") })
     }).collect::<String>();
@@ -342,7 +343,7 @@ async fn download_start(api: Api<'_>, book: String, format: String, dir: String,
 #[tauri::command]
 async fn quick_download(api: Api<'_>, id: String) -> R<Value> {
     let fmt = settings::get_str("downloadFormat");
-    let fmt = if fmt.is_empty() { "txt" } else { fmt };
+    let fmt = if fmt.is_empty() { "txt".to_string() } else { fmt };
     let task_id = download::start(api.inner().clone(), &id, &fmt, "", 0, 0).await?;
     Ok(json!({ "taskId": task_id, "message": "已开始后台下载" }))
 }
@@ -458,7 +459,7 @@ async fn api_chapter_content(api: Api<'_>, item_id: String, prefetch: Option<boo
     match got {
         Ok(d) => Ok(json!({ "content": d.content, "paraIdx": d.para_idx, "images": d.images })),
         Err(_) => {
-            let web = webapi::get_chapter_content(&item_id).await;
+            let mut web = webapi::get_chapter_content(&item_id).await;
             web["partial"] = json!(true);
             Ok(web)
         }

@@ -104,11 +104,11 @@ fn book_card(b: &Value) -> String {
 }
 
 fn drama_card(d: &Value) -> String {
-    let sid = or_empty(attr(&d["series_id"]), &attr(&d["seriesId"]));
+    let sid = or_empty(attr(&d["id"]), &attr(&d["series_id"]));
     let title = or_empty(attr(&d["title"]), &attr(&d["name"]));
     let cover = attr(&d["cover"]);
-    let eps = sv(&d["episode_cnt"]);
-    let vid = attr(&d["vid"]);
+    let eps = or_empty(sv(&d["episodeCount"]), &sv(&d["episode_cnt"]));
+    let vid = or_empty(attr(&d["firstVideoId"]), &attr(&d["vid"]));
     format!(
         r#"<div class="drama-card" data-cmd="open_drama" data-series="{sid}" data-vid="{vid}">
   <div class="drama-cover">{cover_img}<span class="ep-badge">{eps} 集</span></div>
@@ -179,7 +179,7 @@ pub fn view_home(board: &str) -> String {
             tabs.push_str(&format!("<button class='chip{on}' data-cmd='home_board' data-id='{id}'>{}</button>", attr(&b["name"])));
         }
     }
-    let data = crate::rank::get_rank_board(board);
+    let data = crate::runtime_block_on(crate::rank::get_rank_board(board));
     let gate = crate::gate::empty_or_login("发现好书", data["books"].as_array().map_or(true, |a| a.is_empty()), Some(&data));
     let body = if gate != crate::gate::Gate::Ok {
         login_gate("发现好书", &sv(&crate::gate::gate_json(&gate)["reason"]))
@@ -377,7 +377,8 @@ pub fn view_toc(book_id: &str, current: &str) -> String {
 pub fn view_drama(series_id: &str, video_id: &str) -> String {
     let sid = series_id.trim();
     if sid.is_empty() {
-        let data = crate::runtime_block_on(crate::hongguo::rank("", "", 0, "", &[]));
+        let data = crate::runtime_block_on(crate::hongguo::rank("", "", 0, "", &[]))
+            .unwrap_or_else(|e| { crate::applog!("短剧榜单加载失败：{e}"); serde_json::json!({ "items": [] }) });
         let items = data["items"].as_array().map(|a| a.as_slice()).unwrap_or(&[]);
         let cards: String = items.iter().map(drama_card).collect();
         return format!(
@@ -388,10 +389,11 @@ pub fn view_drama(series_id: &str, video_id: &str) -> String {
             if cards.is_empty() { "<div class='empty'>暂时拉不到短剧榜单，请检查网络或点「设置」登录。</div>".into() } else { format!("<div class='drama-grid'>{}</div>", cards) }
         );
     }
-    let series = crate::runtime_block_on(crate::hongguo::series(sid));
+    let series = crate::runtime_block_on(crate::hongguo::series(sid))
+        .unwrap_or_else(|e| { crate::applog!("短剧详情加载失败：{e}"); serde_json::json!({ "title": "短剧加载失败", "episodes": [], "error": e }) });
     let episodes = series["episodes"].as_array().map(|a| a.as_slice()).unwrap_or(&[]);
     let vid = if video_id.is_empty() {
-        episodes.first().map(|e| str_of(&e["video_id"])).unwrap_or_default()
+        episodes.first().map(|e| str_of(&e["videoId"])).unwrap_or_default()
     } else {
         video_id.to_string()
     };
@@ -435,7 +437,7 @@ pub fn view_drama(series_id: &str, video_id: &str) -> String {
         )
     };
     let eps: String = episodes.iter().enumerate().map(|(i, e)| {
-        let id = attr(&e["video_id"]);
+        let id = attr(&e["videoId"]);
         let on = if id == vid { " on" } else { "" };
         format!("<button class='ep{on}' data-cmd='drama_ep' data-series='{}' data-vid='{id}'>第 {} 集</button>", esc(sid), i + 1)
     }).collect();

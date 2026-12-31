@@ -99,7 +99,7 @@ pub async fn call_tool(api: Arc<AppApi>, name: &str, args: &Value) -> Value {
         "search_books" => {
             let q = str_of(&args["query"]);
             let page = args["page"].as_i64().unwrap_or(0);
-            let res = crate::search::books(api, &q, page).await;
+            let res = crate::search::books(api.as_ref(), &q, page).await;
             let books = res["books"].as_array().map(|a| a.iter().take(12).map(|b| json!({
                 "id": b["id"], "title": b["title"], "author": b["author"], "category": b["category"], "wordCount": b["wordCount"]
             })).collect::<Vec<_>>()).unwrap_or_default();
@@ -158,7 +158,7 @@ pub async fn call_tool(api: Arc<AppApi>, name: &str, args: &Value) -> Value {
         }
         "search_dramas" => crate::search::dramas(&str_of(&args["query"]), 0).await,
         "drama_episodes" => match crate::hongguo::series(&str_of(&args["series_id"])).await {
-            Ok(v) => json!({ "seriesId": v["series_id"], "title": v["title"], "episodeCount": v["episodes"].as_array().map(|a| a.len()).unwrap_or(0) }),
+            Ok(v) => json!({ "seriesId": v["id"], "title": v["title"], "episodeCount": v["episodeCount"] }),
             Err(e) => json!({ "error": e }),
         },
         "login_status" => json!({
@@ -181,7 +181,7 @@ async fn chat_completion(base_url: &str, key: &str, model: &str, messages: &[Val
         "temperature": 0.4,
     });
     let bytes = serde_json::to_vec(&body).map_err(|e| e.to_string())?;
-    let res = Req::post(&url)
+    let res = Req::get(&url)
         .header("Content-Type", "application/json")
         .header("Authorization", format!("Bearer {key}"))
         .header("Accept", "application/json")
