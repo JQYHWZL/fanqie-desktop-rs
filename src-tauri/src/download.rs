@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -190,7 +190,7 @@ pub async fn start(
                 t.status = "done".into();
                 t.message = format!("已保存到 {}", path.display());
             }
-            Err(e) if cancel.load(Ordering::Relaxed) => {
+            Err(_) if cancel.load(Ordering::Relaxed) => {
                 t.status = "cancelled".into();
                 t.message = "已取消".into();
             }
@@ -358,7 +358,6 @@ impl Epub {
             xml_escape(&self.title), xml_escape(&self.author), now_ms(), rand::random::<u32>(), manifest, spine
         );
         let nav: String = self.files.iter().enumerate().map(|(i, (name, _))| {
-            let id: String = name.chars().filter(|c| c.is_ascii_digit()).collect();
             format!("<navPoint id=\"n{}\" playOrder=\"{}\"><navLabel><text>第 {} 章</text></navLabel><content src=\"{}\"/></navPoint>", i + 1, i + 1, i + 1, name.rsplit('/').next().unwrap_or(""))
         }).collect();
         let ncx = format!(

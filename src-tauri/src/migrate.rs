@@ -177,11 +177,12 @@ fn copy_file_missing(src: &Path, dst: &Path) -> bool {
 }
 
 fn same_path(a: &Path, b: &Path) -> bool {
-    let norm = |p: &Path| {
+    fn norm(p: &Path) -> Vec<String> {
         p.components()
             .filter(|c| !matches!(c, std::path::Component::CurDir))
-            .collect::<Vec<_>>()
-    };
+            .map(|c| c.as_os_str().to_string_lossy().to_string())
+            .collect()
+    }
     norm(a) == norm(b)
 }
 

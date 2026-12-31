@@ -162,8 +162,8 @@ pub fn view_shelf() -> String {
         r#"<div class="page-head"><h1>我的书架</h1>
 <div class="row"><button data-cmd="sync_cloud">☁️ 同步云书架</button><button data-cmd="ui_view" data-view="home">发现好书</button><button data-cmd="ui_view" data-view="downloads">本地下载</button></div></div>
 {}"#,
-        if cards.is_empty() { "<div class="empty">书架还是空的，去「发现好书」或「搜索」挑一本吧。</div>".to_string() }
-        else { format!("<div class="grid">{}</div>", cards) }
+        if cards.is_empty() { "<div class='empty'>书架还是空的，去「发现好书」或「搜索」挑一本吧。</div>".to_string() }
+        else { format!("<div class='grid'>{}</div>", cards) }
     )
 }
 
@@ -186,7 +186,7 @@ pub fn view_home(board: &str) -> String {
     } else {
         let books = data["books"].as_array().map(|a| a.as_slice()).unwrap_or(&[]);
         if books.is_empty() {
-            "<div class="empty">该榜单暂无数据，可换一个榜单或登录后再试。</div>".into()
+            "<div class='empty'>该榜单暂无数据，可换一个榜单或登录后再试。</div>".into()
         } else {
             format!("<h2>{}</h2><p class='muted'>{}</p><div class='grid'>{}</div>",
                 attr(&data["name"]), attr(&data["desc"]),
@@ -616,7 +616,7 @@ pub fn view_settings() -> String {
         "<div class='migration'>未发现需要合并的旧版目录；当前数据目录与原版完全一致，直接覆盖 exe 即可无缝使用。</div>".into()
     };
     let login_html = if crate::gate::logged_in() {
-        "<b>✅ 已登录番茄账号</b><p class='muted'>登录态保存在数据目录 account.json，可访问所有需要账号的内容。</p><button data-cmd="account_logout">退出登录</button>".into()
+        "<b>✅ 已登录番茄账号</b><p class='muted'>登录态保存在数据目录 account.json，可访问所有需要账号的内容。</p><button data-cmd='account_logout'>退出登录</button>".into()
     } else {
         "<b>🔒 未登录</b><p class='muted'>「新上架」「发现好书」及部分短剧/章节需要登录番茄账号，扫码即可解锁。</p><button class='primary' data-cmd='open_login'>扫码登录</button>".into()
     };

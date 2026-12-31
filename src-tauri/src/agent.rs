@@ -255,7 +255,7 @@ pub async fn chat(api: Arc<AppApi>, message: String) -> R<Value> {
 async fn local_agent(api: Arc<AppApi>, message: &str) -> R<Value> {
     let mut traces = vec![];
     let lower = message.to_lowercase();
-    let mut reply = String::new();
+    let reply: String;
 
     if lower.contains("数据") || lower.contains("存储") || lower.contains("目录") || lower.contains("设置") {
         let cfg = crate::settings::get();

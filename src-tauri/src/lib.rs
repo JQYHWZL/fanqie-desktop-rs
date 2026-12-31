@@ -186,7 +186,7 @@ fn shelf_add(id: String, title: String, author: Option<String>, cover: Option<St
 
 #[tauri::command]
 async fn sync_cloud(_api: Api<'_>) -> R<Value> {
-    let mut shelf = account::get_cloud_shelf().await?;
+    let shelf = account::get_cloud_shelf().await?;
     if let Some(list) = shelf.as_array() {
         for item in list {
             let id = str_of(&item["book"]["id"]);
