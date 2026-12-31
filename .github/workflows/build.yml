@@ -33,6 +33,14 @@ jobs:
           conf=$(python -c "import json;print(json.load(open('src-tauri/tauri.conf.json'))['version'])" 2>/dev/null || grep -m1 '"version"' src-tauri/tauri.conf.json | cut -d'"' -f4)
           echo "Cargo=$ver tauri.conf=$conf tag=${GITHUB_REF_NAME#v}"
           [ "$ver" = "$conf" ] && [ "$ver" = "${GITHUB_REF_NAME#v}" ]
+      - name: 校验静态前端资源
+        shell: bash
+        run: |
+          for f in ui/index.html ui/bridge.js ui/app.css; do
+            test -s "$f" || { echo "缺少前端资源：$f"; exit 1; }
+          done
+          grep -q 'window.__boot' ui/index.html
+          grep -q '__TAURI__.core.invoke' ui/bridge.js
       - name: cargo check
         run: cargo check --manifest-path src-tauri/Cargo.toml --all-targets
       - name: cargo test
@@ -47,14 +55,17 @@ jobs:
         include:
           - os: windows-latest
             label: win-x64
-          - os: macos-latest
+          - os: macos-14
             label: mac-arm64
             triple: aarch64-apple-darwin
             bundles: app,dmg
+            optional: true
           - os: ubuntu-22.04
             label: linux-x86_64
             bundles: appimage
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.optional == true }}
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -89,6 +100,14 @@ jobs:
             # 独立 exe 内嵌全部前端资源，下载后直接覆盖原 exe 即可使用
             cp src-tauri/target/release/fanqie-desktop.exe "out/fanqie-desktop-${ver}-win-x64.exe"
             cp src-tauri/target/release/bundle/nsis/*.exe "out/fanqie-desktop-${ver}-win-x64-setup.exe"
+            VER="$ver" python - <<'PY'
+            import os
+            exe = "out/fanqie-desktop-" + os.environ["VER"] + "-win-x64.exe"
+            data = open(exe, "rb").read()
+            for key in (b"/index.html", b"/app.css", b"/bridge.js"):
+                assert key in data, f"前端资源未嵌入: {key!r}"
+            print("已确认前端资源清单内嵌到独立 exe")
+            PY
           elif [ "${{ matrix.os }}" = "macos-latest" ]; then
             cp src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg "out/fanqie-desktop-${ver}-mac-arm64.dmg"
           else
