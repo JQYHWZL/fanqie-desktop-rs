@@ -172,17 +172,93 @@ pub async fn get_channel(api: &AppApi, tab_type: i64) -> Result<Value, String> {
 
 /// 频道里某个版块的一个子榜（algo_type 来自 get_channel 的 ranks），一次给 30 本
 pub async fn get_channel_rank(api: &AppApi, tab_type: i64, cell_id: &str, algo: i64) -> Result<Value, String> {
+    get_channel_rank_paged(api, tab_type, cell_id, algo, 0, 30).await
+}
+
+/// 支持翻页的频道子榜；offset / limit 由调用方指定
+pub async fn get_channel_rank_paged(
+    api: &AppApi,
+    tab_type: i64,
+    cell_id: &str,
+    algo: i64,
+    offset: i64,
+    limit: i64,
+) -> Result<Value, String> {
+    let limit = limit.clamp(1, 50);
     let extra = [
         ("tab_type", tab_type.to_string()),
         ("change_type", "1".into()),
         ("cell_id", cell_id.to_string()),
         ("algo_type", algo.to_string()),
-        ("offset", "0".into()),
-        ("limit", "30".into()),
+        ("offset", offset.max(0).to_string()),
+        ("limit", limit.to_string()),
         ("client_req_type", "4".into()),
     ];
     let payload = api.bookmall("/bookapi/bookmall/cell/change/v", &extra).await?;
+    let gate = crate::gate::classify_payload("书城频道", &payload);
+    if gate != crate::gate::Gate::Ok {
+        return Err(format!("{}", crate::gate::gate_json(&gate)["message"]));
+    }
     let mut books = vec![];
     collect_books(&payload["data"]["cell_view"], &mut books, &mut Default::default());
-    Ok(Value::Array(books))
+    Ok(json!({ "books": books, "hasMore": books.len() as i64 >= limit }))
+}
+
+/// 带登录门禁解释的频道加载：
+/// 服务端对「新上架」等栏目在未登录时可能返回空 cell_data，旧版直接显示空白。
+/// 现在明确标出 requiresLogin，界面给出扫码登录入口。
+pub async fn get_channel_gated(api: &AppApi, tab_type: i64, name: &str) -> Result<Value, String> {
+    let extra = [
+        ("tab_type", tab_type.to_string()),
+        ("offset", "0".into()),
+        ("client_req_type", "3".into()),
+        ("client_template", "0".into()),
+        ("bottom_tab_type", "0".into()),
+        ("landing_bottom_tab_type", "0".into()),
+        ("last_tab_type", "-1".into()),
+        ("classic_tab_style", "v3".into()),
+        ("lore_tab_style", "v5".into()),
+        ("migration_top_tab_enable", "false".into()),
+        ("tab_index", "0".into()),
+    ];
+    let payload = api.bookmall("/bookapi/bookmall/tab/v", &extra).await?;
+    let gate = crate::gate::classify_payload(name, &payload);
+    if gate != crate::gate::Gate::Ok {
+        return Ok(crate::gate::gate_json(&gate));
+    }
+    let tabs = payload["data"]["tab_item"].as_array().map(|a| a.as_slice()).unwrap_or(&[]);
+    let Some(tab) = tabs.iter().find(|t| t["tab_type"].as_i64() == Some(tab_type)) else {
+        return Ok(crate::gate::login_banner(name));
+    };
+    let cells = tab["cell_data"].as_array().map(|a| a.as_slice()).unwrap_or(&[]);
+    let mut sections = vec![];
+    for cell in cells {
+        let mut books = vec![];
+        collect_books(cell, &mut books, &mut Default::default());
+        if books.is_empty() {
+            continue;
+        }
+        let ranks: Vec<Value> = cell["rank_with_category_data"]["rank_algo_list"]
+            .as_array()
+            .map(|a| a.as_slice())
+            .unwrap_or(&[])
+            .iter()
+            .map(|r| json!({ "algo": r["rank_algo"], "name": str_of(&r["rank_name"]) }))
+            .collect();
+        let section_name = str_of(&cell["cell_name"]).replace('\n', "");
+        sections.push(json!({
+            "id": str_of(if truthy(&cell["cell_id_str"]) { &cell["cell_id_str"] } else { &cell["cell_id"] }),
+            "name": if section_name.is_empty() { "精选".to_string() } else { section_name },
+            "ranks": ranks,
+            "books": books,
+        }));
+    }
+    if sections.is_empty() {
+        let g = crate::gate::empty_or_login(name, true, Some(&payload));
+        if g != crate::gate::Gate::Ok {
+            return Ok(crate::gate::gate_json(&g));
+        }
+        return Ok(crate::gate::login_banner(name));
+    }
+    Ok(json!({ "requiresLogin": false, "sections": sections }))
 }

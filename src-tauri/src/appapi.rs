@@ -752,12 +752,36 @@ impl AppApi {
         Ok(result)
     }
 
-    // ----- 搜索（只取第一页；翻页需带上一页返回的 search_id 与 passback，前端暂未用到）
+    // ----- 搜索（支持完整分页与游标，search_id / passback 由上一页透传）
     pub async fn search_books(&self, query: &str) -> R<Value> {
+        self.search_books_paged(query, 0, 20, "", "").await
+    }
+
+    pub async fn search_books_paged(
+        &self,
+        query: &str,
+        offset: i64,
+        count: i64,
+        search_id: &str,
+        passback: &str,
+    ) -> R<Value> {
         let rd = self.ready().await?;
+        let count = count.clamp(1, 50);
+        let offset = offset.max(0);
+        let mut extra = vec![
+            ("query", query.to_string()),
+            ("offset", offset.to_string()),
+            ("count", count.to_string()),
+        ];
+        if !search_id.is_empty() {
+            extra.push(("search_id", search_id.to_string()));
+        }
+        if !passback.is_empty() {
+            extra.push(("passback", passback.to_string()));
+        }
         let url = format!(
             "{APP_BASE}/bookapi/search/page/v/?{}",
-            build_query(&rd.device, &[("query", query.to_string()), ("offset", "0".into()), ("count", "10".into())])
+            build_query(&rd.device, &extra)
         );
         let res = self.signed_get(&url, TIMEOUT).await?;
         if res.status != 200 || res.body.is_empty() {
@@ -792,7 +816,15 @@ impl AppApi {
             })
             .collect();
         let total = books.len();
-        Ok(json!({ "books": books, "total": total, "hasMore": truthy(&payload["has_more"]) }))
+        let has_more = truthy(&payload["has_more"]) && total >= count as usize / 2;
+        Ok(json!({
+            "books": books,
+            "total": total,
+            "hasMore": has_more,
+            "offset": offset + total as i64,
+            "searchId": str_of(&payload["search_id"]),
+            "passback": str_of(&payload["passback"]),
+        }))
     }
 
     // ----- 段评（不需要登录）

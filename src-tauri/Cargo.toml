@@ -1,7 +1,7 @@
 [package]
 name = "fanqie-desktop"
-version = "1.7.0"
-description = "番茄小说桌面客户端"
+version = "2.0.0"
+description = "番茄小说桌面客户端（Rust 重写替代版）"
 edition = "2021"
 
 [lib]
@@ -16,10 +16,9 @@ tauri = { version = "2", features = ["macos-private-api"] }
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
-tauri-plugin-updater = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
-tokio = { version = "1", features = ["sync", "time"] }
+tokio = { version = "1", features = ["sync", "time", "net", "io-util", "rt-multi-thread", "macros"] }
 url = "2"
 regex = "1"
 base64 = "0.22"
