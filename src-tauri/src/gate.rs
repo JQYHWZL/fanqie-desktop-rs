@@ -14,7 +14,7 @@ pub enum Gate {
 }
 
 const LOGIN_KEYWORDS: &[&str] = &[
-    "login", "未登录", "请登录", "登录后", "需要登录", "登录态", "授权", "expired", "token", "401", "403",
+    "login", "未登录", "请登录", "请先登录", "登录番茄", "扫码登录", "登录后", "需要登录", "登录态", "授权", "expired", "token", "401", "403", "unauthorized",
     "not_login", "need_login", "user not found", "鉴权", "权限",
 ];
 

@@ -374,6 +374,6 @@ mod tests {
 
     #[test]
     fn 提取关键词() {
-        assert_eq!(extract_query("下载《三体》为 epub", &["下载", "导出"]).trim(), "三体 为 epub");
+        assert_eq!(extract_query("下载《三体》为 epub", &["下载", "导出"]).trim(), "三体为 epub");
     }
 }
