@@ -21,6 +21,7 @@ pub fn base_url() -> String {
 
 /// 启动本地代理（仅监听回环地址），返回端口号
 pub fn start() -> Result<u16, String> {
+    let _guard = crate::runtime().enter();
     let listener = std::net::TcpListener::bind("127.0.0.1:0")
         .map_err(|e| format!("绑定短剧播放代理失败：{e}"))?;
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
