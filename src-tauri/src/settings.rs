@@ -25,6 +25,16 @@ pub fn defaults(data: &PathBuf) -> Value {
         "agentBaseUrl": "https://api.openai.com/v1",
         "agentApiKey": "",
         "agentModel": "gpt-4o-mini",
+        "mcpEnabled": false,
+        "mcpPort": "3333",
+        "downloadRememberDir": false,
+        "readingMode": "scroll",
+        "lineHeight": "standard",
+        "paraSpacing": "standard",
+        "indent": true,
+        "pageWidth": "full",
+        "fontFamily": "sans",
+        "readerTheme": "system",
         "migrationNoticeDismissed": false,
     })
 }

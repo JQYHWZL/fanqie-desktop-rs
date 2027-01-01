@@ -136,3 +136,28 @@ pub fn apply_style(ctx: &Context, dark: bool) {
     style.spacing.button_padding = egui::vec2(14.0, 8.0);
     ctx.set_style(style);
 }
+
+/// 阅读器主题配色，与原版 CSS 的 reader-theme 变量一致
+pub struct ReaderPalette {
+    pub bg: Color32,
+    pub text: Color32,
+    pub secondary: Color32,
+    pub border: Color32,
+}
+
+pub fn reader_palette(name: &str, dark: bool) -> ReaderPalette {
+    let (bg, text, secondary, border) = match name {
+        "paper" => ("#F0EEE6", "#3D3929", "#78766D", "#DCD8CB"),
+        "sepia" => ("#F4ECD8", "#5B4636", "#7A6553", "#DDCFAF"),
+        "green" => ("#CCE8CF", "#2E3B2F", "#5A6B5B", "#ABCDAF"),
+        "mist" => ("#DCE4EC", "#2F3A45", "#5E6A76", "#BDC9D5"),
+        "night" => ("#262624", "#E8E6DC", "#9C9A92", "#3A3936"),
+        "ink" => ("#000000", "#B8B6AE", "#7A7872", "#262626"),
+        "ivory" | "light" => ("#FAF9F5", "#3D3929", "#78766D", "#E3E0D5"),
+        _ => if dark { ("#262624", "#E8E6DC", "#9C9A92", "#3A3936") }
+             else { ("#FAF9F5", "#3D3929", "#78766D", "#E3E0D5") },
+    };
+    ReaderPalette {
+        bg: hex(bg), text: hex(text), secondary: hex(secondary), border: hex(border),
+    }
+}

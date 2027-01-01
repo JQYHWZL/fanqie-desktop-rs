@@ -8,8 +8,10 @@ mod win {
     use windows::core::{w, BSTR};
     use windows::Win32::Foundation::{GetLastError, HWND, LPARAM, RECT};
     use windows::Win32::Media::MediaFoundation::{
-        IMFAttributes, IMFMediaEngine, IMFMediaEngineClassFactory, MFCreateAttributes, MFStartup,
-        CLSID_MFMediaEngineClassFactory, MF_MEDIA_ENGINE_PLAYBACK_HWND, MF_VERSION,
+        IMFAttributes, IMFMediaEngine, IMFMediaEngineClassFactory, IMFMediaEngineNotify,
+        IMFMediaEngineNotify_Impl, MFCreateAttributes, MFStartup,
+        CLSID_MFMediaEngineClassFactory, MF_MEDIA_ENGINE_CALLBACK, MF_MEDIA_ENGINE_PLAYBACK_HWND,
+        MF_VERSION,
     };
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
@@ -23,6 +25,15 @@ mod win {
     };
 
     use super::NativePlayer;
+
+    #[windows::core::implement(IMFMediaEngineNotify)]
+    struct EngineNotify;
+
+    impl IMFMediaEngineNotify_Impl for EngineNotify_Impl {
+        fn EventNotify(&self, _event: u32, _param1: usize, _param2: u32) -> windows::core::Result<()> {
+            Ok(())
+        }
+    }
 
     struct FindParent {
         pid: u32,
@@ -114,7 +125,15 @@ mod win {
                     return out;
                 }
                 if let Some(a) = &attrs {
-                    let _ = a.SetUINT64(&MF_MEDIA_ENGINE_PLAYBACK_HWND, child.0 as u64);
+                    if let Err(e) = a.SetUINT64(&MF_MEDIA_ENGINE_PLAYBACK_HWND, child.0 as u64) {
+                        out.last_error = format!("设置播放窗口属性失败：{e}");
+                        return out;
+                    }
+                    let notify: IMFMediaEngineNotify = EngineNotify.into();
+                    if let Err(e) = a.SetUnknown(&MF_MEDIA_ENGINE_CALLBACK, &notify) {
+                        out.last_error = format!("设置媒体引擎回调失败：{e}");
+                        return out;
+                    }
                 }
                 let engine = match factory.CreateInstance(0, attrs.as_ref()) {
                     Ok(e) => e,

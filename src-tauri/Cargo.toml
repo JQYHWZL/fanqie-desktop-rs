@@ -1,6 +1,6 @@
 [package]
 name = "fanqie-desktop"
-version = "2.1.0"
+version = "2.2.0"
 description = "番茄小说桌面客户端（纯 Rust 原生重写替代版，无浏览器内核）"
 edition = "2021"
 

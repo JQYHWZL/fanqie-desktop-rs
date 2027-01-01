@@ -187,7 +187,13 @@ pub struct ReaderPage {
     content: AsyncVal<Value>,
     chapter_cache: Vec<(String, String)>,
     toc_open: bool,
+    settings_open: bool,
+    bookmarks_open: bool,
+    search_open: bool,
+    search_query: String,
+    search_hits: Vec<(String, String, String)>,
     initialized: bool,
+    bottom_handled: String,
 }
 
 impl Default for ReaderPage {
@@ -199,7 +205,13 @@ impl Default for ReaderPage {
             content: AsyncVal::new(),
             chapter_cache: Vec::new(),
             toc_open: false,
+            settings_open: false,
+            bookmarks_open: false,
+            search_open: false,
+            search_query: String::new(),
+            search_hits: Vec::new(),
             initialized: false,
+            bottom_handled: String::new(),
         }
     }
 }
@@ -211,6 +223,11 @@ impl ReaderPage {
         self.chapters.reset();
         self.content.reset();
         self.toc_open = false;
+        self.settings_open = false;
+        self.bookmarks_open = false;
+        self.search_open = false;
+        self.search_hits.clear();
+        self.bottom_handled.clear();
         self.initialized = true;
     }
 
@@ -247,58 +264,208 @@ impl ReaderPage {
         self.chapter_cache.iter().map(|(id, _)| id.clone()).collect()
     }
 
+    fn do_search(&mut self) {
+        let q = self.search_query.trim().to_string();
+        self.search_hits.clear();
+        if q.is_empty() { return; }
+        for (cid, title) in &self.chapter_cache {
+            if title.to_lowercase().contains(&q.to_lowercase()) {
+                self.search_hits.push((cid.clone(), title.clone(), "目录匹配".into()));
+            }
+        }
+        // 当前正文中出现的关键词位置
+        if let Some(d) = crate::chapters::peek_cache(&self.chapter_id) {
+            for para in d.content.split('\n') {
+                if para.to_lowercase().contains(&q.to_lowercase()) {
+                    let snippet: String = para.chars().take(70).collect();
+                    self.search_hits.push((self.chapter_id.clone(), self.current_title(), snippet));
+                    break;
+                }
+            }
+        }
+    }
+
+    fn current_title(&self) -> String {
+        self.chapter_cache.iter()
+            .find(|(id, _)| id == &self.chapter_id)
+            .map(|(_, t)| t.clone())
+            .unwrap_or_else(|| format!("章节 {}", self.chapter_id))
+    }
+
+    fn toggle_bookmark(&mut self) {
+        let mut list = crate::store::get_bookmarks(&self.book_id);
+        let arr = list.as_array_mut().unwrap();
+        if let Some(pos) = arr.iter().position(|b| str_of(&b["chapterId"]) == self.chapter_id) {
+            arr.remove(pos);
+        } else {
+            arr.push(json!({
+                "chapterId": self.chapter_id,
+                "chapterTitle": self.current_title(),
+                "createdAt": chrono::Utc::now().to_rfc3339(),
+            }));
+        }
+        crate::store::save_bookmarks(&self.book_id, list);
+    }
+
+    fn has_bookmark(&self) -> bool {
+        crate::store::get_bookmarks(&self.book_id).as_array()
+            .map(|a| a.iter().any(|b| str_of(&b["chapterId"]) == self.chapter_id))
+            .unwrap_or(false)
+    }
+
     pub fn show(&mut self, c: &mut Ctx<'_>) -> Action {
         let p = palette(c.dark);
         let ui = &mut c.ui;
+        let reader_theme = crate::settings::get_str("readerTheme");
+        let rp = crate::gui::theme::reader_palette(&reader_theme, c.dark);
+        let mut font_size = crate::settings::get_i64("fontSize", 19) as f32;
+        let line_h = crate::settings::get_str("lineHeight");
+        let para_spacing = crate::settings::get_str("paraSpacing");
+        let indent = crate::settings::get_bool("indent", true);
+        let page_width = crate::settings::get_str("pageWidth");
+        let page_mode = crate::settings::get_str("readingMode");
+        let font_family = crate::settings::get_str("fontFamily");
         let mut action = Action::None;
         if self.book_id.is_empty() {
             ui.label("未选择书籍");
             return action;
         }
-        let mut font_size = crate::settings::get_i64("fontSize", 19) as f32;
+        let mut settings_changed = json!({});
 
-        ui.horizontal(|ui| {
-            if ghost_button(ui, &p, "← 返回详情").clicked() {
-                action = Action::Nav(Nav::Book(self.book_id.clone()));
+        // 阅读器工具栏（与原版一致的图标行 + 搜索/Aa/上下章）
+        ui.horizontal_wrapped(|ui| {
+            ui.set_width(ui.available_width());
+            if ui.add_sized([54.0, 30.0], egui::Button::new("目录")).clicked() {
+                self.toc_open = !self.toc_open;
+                self.settings_open = false;
+                self.bookmarks_open = false;
+                self.search_open = false;
             }
-            ui.add(Label::new(RichText::new(&self.chapter_id).size(12.0).color(p.text_secondary)).truncate());
-            if ghost_button(ui, &p, "目录").clicked() { self.toc_open = !self.toc_open; }
-            if ui.small_button("A-").clicked() {
-                font_size = (font_size - 2.0).max(12.0);
-                let _ = crate::settings::patch(json!({ "fontSize": font_size as i64 }));
+            let bm = if self.has_bookmark() { "★ 书签" } else { "☆ 书签" };
+            if ui.add_sized([74.0, 30.0], egui::Button::new(bm)).clicked() {
+                self.toggle_bookmark();
             }
-            if ui.small_button("A+").clicked() {
-                font_size = (font_size + 2.0).min(36.0);
-                let _ = crate::settings::patch(json!({ "fontSize": font_size as i64 }));
+            if ui.add_sized([64.0, 30.0], egui::Button::new("书签夹")).clicked() {
+                self.bookmarks_open = !self.bookmarks_open;
+                self.toc_open = false;
+                self.settings_open = false;
             }
-        });
-        ui.separator();
-        ui.add_space(10.0);
-
-        let ch_res = self.load_chapters();
-        let ct_res = self.load_content();
-        if let Some(Ok(list)) = ch_res {
-            let items: Vec<(String, String)> = list.as_array()
-                .into_iter()
-                .flatten()
-                .map(|x| (str_of(&x["id"]), str_of(&x["title"])))
-                .filter(|(id, _)| !id.is_empty())
-                .collect();
-            crate::chapters::register_book(
-                &self.book_id,
-                items.iter().map(|(id, _)| id.clone()).collect(),
-            );
-            self.chapter_cache = items;
-            if self.chapter_id.is_empty() {
-                if let Some((first, _)) = self.chapter_cache.first() {
-                    self.chapter_id = first.clone();
-                    self.content.reset();
+            if ui.add_sized([76.0, 30.0], egui::Button::new("书内搜索")).clicked() {
+                self.search_open = !self.search_open;
+                self.toc_open = false;
+                self.settings_open = false;
+            }
+            if ui.add_sized([40.0, 30.0], egui::Button::new("Aa")).clicked() {
+                self.settings_open = !self.settings_open;
+                self.toc_open = false;
+                self.bookmarks_open = false;
+                self.search_open = false;
+            }
+            if ui.add_sized([60.0, 30.0], egui::Button::new("上一章")).clicked() {
+                let ids = self.chapter_ids();
+                if let Some(i) = ids.iter().position(|x| x == &self.chapter_id) {
+                    if i > 0 {
+                        self.chapter_id = ids[i - 1].clone();
+                        self.content.reset();
+                    }
                 }
             }
+            if ui.add_sized([60.0, 30.0], egui::Button::new("下一章")).clicked() {
+                let ids = self.chapter_ids();
+                if let Some(i) = ids.iter().position(|x| x == &self.chapter_id) {
+                    if let Some(next) = ids.get(i + 1) {
+                        self.chapter_id = next.clone();
+                        self.content.reset();
+                    }
+                }
+            }
+            let dark_label = if c.dark { "☀ 浅色" } else { "☾ 深色" };
+            if ui.add_sized([68.0, 30.0], egui::Button::new(dark_label)).clicked() {
+                let next = if c.dark { "light" } else { "dark" };
+                let _ = crate::store::save_appearance(next);
+            }
+            ui.label(RichText::new(self.current_title()).size(12.0).color(p.text_secondary).truncate());
+        });
+        ui.separator();
+        ui.add_space(6.0);
+
+        // Aa 排版设置面板（照原版上下分组）
+        if self.settings_open {
+            ui.group(|ui| {
+                ui.set_width(ui.available_width() - 4.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("翻页 ");
+                    for (k, label) in [("scroll", "滚动"), ("paged", "翻页")] {
+                        if ui.selectable_label(page_mode == k, label).clicked() {
+                            settings_changed["readingMode"] = json!(k);
+                        }
+                    }
+                    ui.add_space(12.0);
+                    ui.label("字号 ");
+                    if ui.add_sized([32.0, 28.0], egui::Button::new("−")).clicked() {
+                        font_size = (font_size - 1.0).max(12.0);
+                        settings_changed["fontSize"] = json!(font_size as i64);
+                    }
+                    ui.label(RichText::new(format!("{}", font_size as i64)).size(14.0));
+                    if ui.add_sized([32.0, 28.0], egui::Button::new("+")).clicked() {
+                        font_size = (font_size + 1.0).min(36.0);
+                        settings_changed["fontSize"] = json!(font_size as i64);
+                    }
+                });
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("行距 ");
+                    for (k, label) in [("compact", "紧凑"), ("standard", "标准"), ("loose", "宽松")] {
+                        if ui.selectable_label(line_h == k, label).clicked() { settings_changed["lineHeight"] = json!(k); }
+                    }
+                    ui.add_space(8.0);
+                    ui.label("段距 ");
+                    for (k, label) in [("compact", "紧凑"), ("standard", "标准"), ("loose", "宽松")] {
+                        if ui.selectable_label(para_spacing == k, label).clicked() { settings_changed["paraSpacing"] = json!(k); }
+                    }
+                });
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("缩进 ");
+                    for (k, label) in [(true, "空两字"), (false, "顶格")] {
+                        if ui.selectable_label(indent == k, label).clicked() { settings_changed["indent"] = json!(k); }
+                    }
+                    ui.add_space(8.0);
+                    ui.label("宽度 ");
+                    for (k, label) in [("narrow", "窄"), ("medium", "中"), ("wide", "宽"), ("full", "满屏")] {
+                        if ui.selectable_label(page_width == k, label).clicked() { settings_changed["pageWidth"] = json!(k); }
+                    }
+                });
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("字体 ");
+                    for (k, label) in [("serif", "宋体"), ("sans", "黑体"), ("kai", "楷体")] {
+                        if ui.selectable_label(font_family == k, label).clicked() { settings_changed["fontFamily"] = json!(k); }
+                    }
+                });
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("主题 ");
+                    for (k, label) in [
+                        ("system", "跟随应用"), ("ivory", "象牙"), ("paper", "纸张"),
+                        ("sepia", "羊皮纸"), ("green", "护眼绿"), ("mist", "雾蓝"),
+                        ("night", "夜间"), ("ink", "墨黑"),
+                    ] {
+                        if ui.selectable_label(reader_theme == k, label).clicked() {
+                            settings_changed["readerTheme"] = json!(k);
+                        }
+                    }
+                });
+            });
+            ui.add_space(8.0);
+        }
+        if !settings_changed.as_object().map_or(true, |o| o.is_empty()) {
+            let _ = crate::settings::patch(settings_changed);
         }
 
+        // 目录抽屉
         if self.toc_open {
-            egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+            egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
                 let cache = self.chapter_cache.clone();
                 for (idx, (id, title)) in cache.iter().enumerate() {
                     let label = if title.is_empty() { format!("第 {} 章", idx + 1) } else { title.clone() };
@@ -309,73 +476,197 @@ impl ReaderPage {
                     }
                 }
             });
+            ui.separator();
         }
 
+        // 书签夹
+        if self.bookmarks_open {
+            let marks = crate::store::get_bookmarks(&self.book_id);
+            ui.group(|ui| {
+                ui.set_width(ui.available_width() - 4.0);
+                ui.label(RichText::new("书签").size(14.0).strong());
+                let empty = marks.as_array().map_or(true, |a| a.is_empty());
+                if empty {
+                    ui.label(RichText::new("暂无书签，点击上方「☆ 书签」添加").size(12.0).color(p.text_secondary));
+                } else {
+                    for m in marks.as_array().into_iter().flatten() {
+                        let cid = str_of(&m["chapterId"]);
+                        let title = str_of(&m["chapterTitle"]);
+                        ui.horizontal(|ui| {
+                            if ui.add_sized([ui.available_width() - 56.0, 28.0], egui::Button::new(&title)).clicked() {
+                                self.chapter_id = cid.clone();
+                                self.content.reset();
+                            }
+                            if ui.add_sized([48.0, 28.0], egui::Button::new("删除")).clicked() {
+                                let mut list = crate::store::get_bookmarks(&self.book_id);
+                                if let Some(arr) = list.as_array_mut() {
+                                    arr.retain(|x| str_of(&x["chapterId"]) != cid);
+                                }
+                                crate::store::save_bookmarks(&self.book_id, list);
+                            }
+                        });
+                    }
+                }
+            });
+            ui.add_space(8.0);
+        }
+
+        // 书内搜索
+        if self.search_open {
+            ui.group(|ui| {
+                ui.set_width(ui.available_width() - 4.0);
+                ui.horizontal(|ui| {
+                    ui.add_sized([280.0, 32.0], egui::TextEdit::singleline(&mut self.search_query).hint_text("搜索章节标题或当前章节正文"));
+                    if ui.add_sized([64.0, 32.0], egui::Button::new("搜索")).clicked() {
+                        self.do_search();
+                    }
+                });
+                if !self.search_hits.is_empty() {
+                    egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+                        for (cid, title, snippet) in &self.search_hits {
+                            ui.label(RichText::new(title).size(13.0).strong().color(rp.text));
+                            ui.label(RichText::new(snippet).size(11.0).color(rp.secondary));
+                            if ui.small_button("跳转").clicked() {
+                                self.chapter_id = cid.clone();
+                                self.content.reset();
+                            }
+                            ui.separator();
+                        }
+                    });
+                }
+            });
+            ui.add_space(8.0);
+        }
+
+        // 加载目录与正文
+        let ch_res = self.load_chapters();
+        let ct_res = self.load_content();
+        if let Some(Ok(list)) = ch_res {
+            let items: Vec<(String, String)> = list.as_array()
+                .into_iter()
+                .flatten()
+                .map(|x| (str_of(&x["id"]), str_of(&x["title"])))
+                .filter(|(id, _)| !id.is_empty())
+                .collect();
+            crate::chapters::register_book(&self.book_id, items.iter().map(|(id, _)| id.clone()).collect());
+            self.chapter_cache = items;
+            if self.chapter_id.is_empty() {
+                if let Some((first, _)) = self.chapter_cache.first() {
+                    self.chapter_id = first.clone();
+                    self.content.reset();
+                }
+            }
+        }
+
+        // 计算上一章/下一章
         let ids = self.chapter_ids();
         let idx = ids.iter().position(|x| x == &self.chapter_id);
         let (prev_id, next_id) = match idx {
             Some(i) => (ids.get(i.saturating_sub(1)).cloned(), ids.get(i + 1).cloned()),
             None => (None, None),
         };
+        let mut go_next = false;
 
-        if let Some(res) = ct_res {
-            match res {
-                Ok(v) => {
-                    if v["partial"].as_bool().unwrap_or(false) {
-                        login_gate(
-                            ui,
-                            &p,
-                            "完整正文",
-                            "该章节需要登录番茄账号才能阅读全文，扫码登录即可继续",
-                            c.login_open,
-                        );
-                        return crate::gui::pages::action_from_login(c.login_open);
-                    }
-                    let text = str_of(&v["content"]);
-                    if text.is_empty() {
-                        ui.label(RichText::new("这一章暂无正文").color(p.text_secondary));
-                    } else {
-                        egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
-                            ui.set_width(ui.available_width().min(760.0));
-                            ui.add_space(12.0);
-                            for para in text.split('\n') {
-                                if para.trim().is_empty() { continue; }
-                                ui.label(RichText::new(para).size(font_size).color(p.text_primary));
-                                ui.add_space(font_size * 0.45);
+        // 正文绘制（阅读器主题）
+        let content_rect = ui.available_rect_before_wrap();
+        ui.painter().rect_filled(content_rect, 0, rp.bg);
+        let max_w = match page_width.as_str() {
+            "narrow" => 520.0,
+            "medium" => 680.0,
+            "wide" => 860.0,
+            _ => ui.available_width(),
+        };
+        let line_extra = match line_h.as_str() { "compact" => 0.25, "loose" => 0.9, _ => 0.55 };
+        let para_extra = match para_spacing.as_str() { "compact" => 4.0, "loose" => 18.0, _ => 10.0 };
+        let q = self.search_query.trim().to_string();
+
+        let out = egui::ScrollArea::vertical()
+            .id_salt(("reader-scroll", self.chapter_id.clone()))
+            .auto_shrink([false; 2])
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width().min(max_w));
+                ui.add_space(14.0);
+                match ct_res {
+                    Some(Ok(v)) => {
+                        if v["partial"].as_bool().unwrap_or(false) {
+                            login_gate(
+                                ui,
+                                &p,
+                                "完整正文",
+                                "该章节需要登录番茄账号才能阅读全文，扫码登录即可继续",
+                                c.login_open,
+                            );
+                        } else {
+                            let text = str_of(&v["content"]);
+                            if text.is_empty() {
+                                ui.label(RichText::new("这一章暂无正文").size(font_size).color(rp.secondary));
+                            } else {
+                                for para in text.split('\n') {
+                                    if para.trim().is_empty() { continue; }
+                                    let prefix = if indent { "　　" } else { "" };
+                                    let line = format!("{prefix}{para}");
+                                    if !q.is_empty() && line.to_lowercase().contains(&q.to_lowercase()) {
+                                        ui.label(RichText::new(&line).size(font_size).background_color(rp.bg).color(rp.text));
+                                    } else {
+                                        ui.label(RichText::new(&line).size(font_size).color(rp.text));
+                                    }
+                                    ui.add_space(font_size * line_extra + para_extra);
+                                }
+                                // 滚动到底自动接下一章（滚动模式）
+                                if page_mode != "paged"
+                                    && self.bottom_handled != self.chapter_id
+                                    && next_id.is_some()
+                                {
+                                    self.bottom_handled = self.chapter_id.clone();
+                                    go_next = true;
+                                }
                             }
-                            ui.add_space(30.0);
-                        });
+                            let _ = crate::store::update_bookshelf_item(
+                                &self.book_id,
+                                json!({
+                                    "lastReadChapterId": self.chapter_id,
+                                    "updatedAt": chrono::Utc::now().to_rfc3339(),
+                                }),
+                            );
+                        }
                     }
-                    // 记录阅读进度
-                    let _ = crate::store::update_bookshelf_item(
-                        &self.book_id,
-                        json!({
-                            "lastReadChapterId": self.chapter_id,
-                            "updatedAt": chrono::Utc::now().to_rfc3339(),
-                        }),
-                    );
+                    Some(Err(e)) => {
+                        ui.label(RichText::new(format!("正文加载失败：{e}")).size(font_size).color(rp.secondary));
+                    }
+                    None => {
+                        ui.label(RichText::new("正在加载正文…").size(font_size).color(rp.secondary));
+                    }
                 }
-                Err(e) => {
-                    ui.label(RichText::new(format!("正文加载失败：{e}")).color(p.danger));
+                ui.add_space(30.0);
+            });
+        // 只有真正滚到底部才自动下一章
+        if go_next {
+            let st = &out.state;
+            if st.offset.y + out.inner_rect.height() >= out.content_size.y - 30.0 {
+                if let Some(nid) = next_id.clone() {
+                    self.chapter_id = nid;
+                    self.content.reset();
                 }
+            } else {
+                self.bottom_handled.clear();
             }
-        } else {
-            ui.label(RichText::new("正在加载正文…").color(p.text_secondary));
         }
 
-        ui.add_space(12.0);
+        ui.add_space(10.0);
         ui.horizontal(|ui| {
             if let Some(pid) = prev_id {
-                if ghost_button(ui, &p, "上一章").clicked() {
+                if ui.add_sized([80.0, 32.0], egui::Button::new("上一章")).clicked() {
                     self.chapter_id = pid;
                     self.content.reset();
                 }
             }
             if let Some(nid) = next_id {
-                if primary_button(ui, &p, "下一章").clicked() {
+                if ui.add_sized([80.0, 32.0], egui::Button::new("下一章 →")).clicked() {
                     self.chapter_id = nid;
                     self.content.reset();
                 }
+            } else if !self.chapter_cache.is_empty() {
+                ui.label(RichText::new("已是最后一章").size(12.0).color(p.text_secondary));
             }
         });
         if let Action::None = action {

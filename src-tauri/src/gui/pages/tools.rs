@@ -325,6 +325,105 @@ impl SettingsPage {
                 }
                 self.draft["downloadFormat"] = json!(fmt);
             });
+            let mut remember = self.draft["downloadRememberDir"].as_bool().unwrap_or(false);
+            if ui.checkbox(&mut remember, "下载时记住所选目录，不再逐次询问").changed() {
+                self.draft["downloadRememberDir"] = json!(remember);
+            }
+        });
+        ui.add_space(14.0);
+
+        section_title(ui, &p, "阅读排版（默认）");
+        ui.group(|ui| {
+            ui.set_width(ui.available_width() - 4.0);
+            let mut val = str_of(&self.draft["readingMode"]);
+            ui.horizontal_wrapped(|ui| {
+                ui.label("翻页方式");
+                for (k, label) in [("scroll", "滚动"), ("paged", "翻页")] {
+                    if ui.selectable_label(val == k, label).clicked() { val = k.into(); }
+                }
+            });
+            self.draft["readingMode"] = json!(val);
+
+            let mut val = str_of(&self.draft["lineHeight"]);
+            ui.horizontal_wrapped(|ui| {
+                ui.label("行距     ");
+                for (k, label) in [("compact", "紧凑"), ("standard", "标准"), ("loose", "宽松")] {
+                    if ui.selectable_label(val == k, label).clicked() { val = k.into(); }
+                }
+            });
+            self.draft["lineHeight"] = json!(val);
+
+            let mut val = str_of(&self.draft["paraSpacing"]);
+            ui.horizontal_wrapped(|ui| {
+                ui.label("段距     ");
+                for (k, label) in [("compact", "紧凑"), ("standard", "标准"), ("loose", "宽松")] {
+                    if ui.selectable_label(val == k, label).clicked() { val = k.into(); }
+                }
+            });
+            self.draft["paraSpacing"] = json!(val);
+
+            let mut indent = self.draft["indent"].as_bool().unwrap_or(true);
+            ui.horizontal_wrapped(|ui| {
+                ui.label("段首缩进");
+                if ui.selectable_label(indent, "空两字").clicked() { indent = true; }
+                if ui.selectable_label(!indent, "顶格").clicked() { indent = false; }
+            });
+            self.draft["indent"] = json!(indent);
+
+            let mut val = str_of(&self.draft["pageWidth"]);
+            ui.horizontal_wrapped(|ui| {
+                ui.label("页面宽度");
+                for (k, label) in [("narrow", "窄"), ("medium", "中"), ("wide", "宽"), ("full", "满屏")] {
+                    if ui.selectable_label(val == k, label).clicked() { val = k.into(); }
+                }
+            });
+            self.draft["pageWidth"] = json!(val);
+
+            let mut val = str_of(&self.draft["fontFamily"]);
+            ui.horizontal_wrapped(|ui| {
+                ui.label("正文字体");
+                for (k, label) in [("serif", "宋体"), ("sans", "黑体"), ("kai", "楷体")] {
+                    if ui.selectable_label(val == k, label).clicked() { val = k.into(); }
+                }
+            });
+            self.draft["fontFamily"] = json!(val);
+
+            let mut val = str_of(&self.draft["readerTheme"]);
+            ui.horizontal_wrapped(|ui| {
+                ui.label("阅读主题");
+                for (k, label) in [
+                    ("system", "跟随应用"), ("ivory", "象牙"), ("paper", "纸张"),
+                    ("sepia", "羊皮纸"), ("green", "护眼绿"), ("mist", "雾蓝"),
+                    ("night", "夜间"), ("ink", "墨黑"),
+                ] {
+                    if ui.selectable_label(val == k, label).clicked() { val = k.into(); }
+                }
+            });
+            self.draft["readerTheme"] = json!(val);
+        });
+        ui.add_space(14.0);
+
+        section_title(ui, &p, "MCP 服务（供外部 AI 客户端调用）");
+        ui.group(|ui| {
+            ui.set_width(ui.available_width() - 4.0);
+            let mut enabled = self.draft["mcpEnabled"].as_bool().unwrap_or(false);
+            if ui.checkbox(&mut enabled, "启用本地 MCP HTTP 服务（127.0.0.1）").changed() {
+                self.draft["mcpEnabled"] = json!(enabled);
+            }
+            let mut port = str_of(&self.draft["mcpPort"]);
+            if port.is_empty() { port = "3333".into(); }
+            ui.horizontal(|ui| {
+                ui.label("监听端口");
+                ui.add_sized([100.0, 30.0], egui::TextEdit::singleline(&mut port));
+            });
+            self.draft["mcpPort"] = json!(port);
+            muted(ui, &p, "协议：MCP Streamable HTTP（JSON-RPC 2.0），地址 http://127.0.0.1:<端口>/mcp；提供搜索、详情、目录、正文、书架、下载、短剧等工具。也可用 --mcp 参数以 stdio 模式独立启动。");
+            if ghost_button(ui, &p, "复制 MCP 客户端配置").clicked() {
+                ui.ctx().copy_text(format!(
+                    "{{\"mcpServers\":{{\"fanqie-desktop\":{{\"url\":\"http://127.0.0.1:{}/mcp\"}}}}}}",
+                    port
+                ));
+            }
         });
         ui.add_space(14.0);
 

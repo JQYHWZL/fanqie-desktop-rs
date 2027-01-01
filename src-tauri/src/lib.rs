@@ -22,6 +22,7 @@ pub mod gui;
 pub mod hgsign;
 pub mod hongguo;
 pub mod migrate;
+pub mod mcp;
 pub mod offline;
 pub mod rank;
 pub mod search;
@@ -118,6 +119,7 @@ pub fn startup() -> PathBuf {
 
     let warm = api();
     spawn_bg(async move { warm.warm().await });
+    mcp::start_http_if_enabled();
     root
 }
 
