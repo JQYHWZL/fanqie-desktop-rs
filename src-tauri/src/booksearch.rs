@@ -75,7 +75,6 @@ impl BookSearch {
         let offline_only = crate::settings::get_bool("offlineOnly", false);
         crate::spawn_bg(async move {
             let ql = q.to_lowercase();
-            let total = chapters.len().min(max_chapters);
             for (i, (cid, title)) in chapters.into_iter().take(max_chapters).enumerate() {
                 if *stop.lock().unwrap() {
                     break;

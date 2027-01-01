@@ -70,7 +70,7 @@ impl BookPage {
     pub fn show(&mut self, c: &mut Ctx<'_>) -> Action {
         let p = palette(c.dark);
         let ui = &mut c.ui;
-        let action = Action::None;
+        let mut action = Action::None;
         if self.book_id.is_empty() {
             ui.label("未选择书籍");
             return action;
