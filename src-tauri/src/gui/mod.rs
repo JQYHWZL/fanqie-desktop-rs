@@ -76,7 +76,14 @@ impl App {
             login_open: false,
             about_open: false,
             covers: CoverCache::default(),
-            media: media::NativePlayer::new(),
+            media: {
+                let player = media::NativePlayer::new();
+                crate::applog!(
+                    "原生媒体引擎初始化：{}",
+                    if player.last_error.is_empty() { "OK".to_string() } else { player.last_error.clone() }
+                );
+                player
+            },
             toast: None,
             dark,
             appearance,
