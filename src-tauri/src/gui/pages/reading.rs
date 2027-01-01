@@ -1,6 +1,6 @@
 //! 书籍详情、阅读器、短剧原生播放三个页面
 
-use egui::{Align, CornerRadius, Label, Layout, Rect, RichText, Sense, Slider, Vec2};
+use egui::{Align, CornerRadius, Label, Layout, Rect, RichText, Sense, Slider, Ui, Vec2};
 use serde_json::{json, Value};
 
 use crate::gui::common::{
@@ -828,7 +828,7 @@ impl DramaPage {
         let offset = self.drama_offset;
         self.search_results.reset();
         self.search_results.poll(move || async move {
-            crate::search::dramas(&q, offset).await
+            Ok(crate::search::dramas(&q, offset).await)
         });
         let _ = append;
     }
