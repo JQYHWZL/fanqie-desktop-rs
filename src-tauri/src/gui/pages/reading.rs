@@ -900,7 +900,7 @@ impl DramaPage {
         self.fallback_tried = true;
         self.discover_fallback.reset();
         self.discover_fallback.poll(move || async move {
-            Ok(crate::hongguo::search(&q, 0).await)
+            crate::hongguo::search(&q, 0).await
         });
     }
 
