@@ -384,7 +384,7 @@ impl ReaderPage {
                 let next = if c.dark { "light" } else { "dark" };
                 let _ = crate::store::save_appearance(next);
             }
-            ui.label(RichText::new(self.current_title()).size(12.0).color(p.text_secondary).truncate());
+            ui.add(Label::new(RichText::new(self.current_title()).size(12.0).color(p.text_secondary)).truncate());
         });
         ui.separator();
         ui.add_space(6.0);
