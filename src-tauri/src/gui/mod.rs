@@ -49,6 +49,7 @@ pub struct App {
     dark: bool,
     appearance: String,
     centered: bool,
+    started_at: std::time::Instant,
 }
 
 impl App {
@@ -78,6 +79,7 @@ impl App {
             dark,
             appearance,
             centered: false,
+            started_at: std::time::Instant::now(),
         }
     }
 
@@ -322,7 +324,7 @@ impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // 后台异步请求（榜单、搜索、封面）完成后需要及时刷新，避免卡在「正在加载」直到有鼠标交互
         ctx.request_repaint_after(std::time::Duration::from_millis(120));
-        if !self.centered {
+        if !self.centered && self.started_at.elapsed() > std::time::Duration::from_millis(400) {
             self.centered = true;
             center_window_once();
         }
@@ -462,8 +464,8 @@ fn center_window_once() {
     use windows::Win32::Foundation::{HWND, LPARAM, RECT};
     use windows::Win32::System::Threading::GetCurrentProcessId;
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetSystemMetrics, GetWindowRect, GetWindowThreadProcessId, MoveWindow,
-        SM_CXSCREEN, SM_CYSCREEN,
+        EnumWindows, GetSystemMetrics, GetWindowRect, GetWindowThreadProcessId, SetWindowPos,
+        SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SM_CXSCREEN, SM_CYSCREEN,
     };
 
     struct Finder {
@@ -496,7 +498,15 @@ fn center_window_once() {
                 let h = r.bottom - r.top;
                 let x = (GetSystemMetrics(SM_CXSCREEN) - w) / 2;
                 let y = (GetSystemMetrics(SM_CYSCREEN) - h) / 2;
-                let _ = MoveWindow(hwnd, x, y, w, h, true);
+                let _ = SetWindowPos(
+                    hwnd,
+                    None,
+                    x,
+                    y,
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                );
             }
         }
     }
