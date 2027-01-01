@@ -471,10 +471,11 @@ fn load_icon() -> egui::IconData {
 #[cfg(windows)]
 fn center_window_once() {
     use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
     use windows::Win32::System::Threading::GetCurrentProcessId;
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetSystemMetrics, GetWindowRect, GetWindowThreadProcessId, SetWindowPos,
-        SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SM_CXSCREEN, SM_CYSCREEN,
+        EnumWindows, GetWindowRect, GetWindowThreadProcessId, SetWindowPos,
+        SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
     };
 
     struct Finder {
@@ -502,11 +503,18 @@ fn center_window_once() {
         let _ = EnumWindows(Some(cb), LPARAM(&mut f as *mut _ as isize));
         if let Some(hwnd) = f.found {
             let mut r = RECT::default();
-            if GetWindowRect(hwnd, &mut r).is_ok() {
+            let mut mi = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            if GetWindowRect(hwnd, &mut r).is_ok() && GetMonitorInfoW(monitor, &mut mi).as_bool() {
                 let w = r.right - r.left;
                 let h = r.bottom - r.top;
-                let x = (GetSystemMetrics(SM_CXSCREEN) - w) / 2;
-                let y = (GetSystemMetrics(SM_CYSCREEN) - h) / 2;
+                let m = &mi.rcMonitor;
+                // 同一坐标系内计算中心，避免 DPI 缩放造成偏移
+                let x = (m.left + m.right - w) / 2;
+                let y = (m.top + m.bottom - h) / 2;
                 let _ = SetWindowPos(
                     hwnd,
                     None,
