@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{json, Value};
 
 use crate::appapi::AppApi;
+use crate::intent;
 use crate::util::{data_dir, str_of, R, Req};
 
 static HISTORY: Mutex<Option<Vec<Value>>> = Mutex::new(None);
@@ -549,7 +550,10 @@ mod tests {
     }
 
     #[test]
-    fn 提取关键词() {
-        assert_eq!(extract_query("下载《三体》为 epub", &["下载", "导出"]).trim(), "三体为 epub");
+    fn 本地意图识别() {
+        let p = intent::classify("下载《三体》为 epub");
+        assert_eq!(p.intent, intent::Intent::DownloadBook);
+        assert_eq!(p.query, "三体");
+        assert_eq!(p.format, "epub");
     }
 }
