@@ -187,7 +187,7 @@ fn extract_query(msg: &str, intent: Intent) -> String {
     }
     let mut s = msg.to_string();
     let strip: &[&str] = match intent {
-        Intent::SearchDramas => &["搜一下", "搜索", "找一部", "找", "播放", "看", "短剧", "红果", "剧集", "推荐", "有没有", "什么"],
+        Intent::SearchDramas => &["搜一下", "搜索", "搜", "找一部", "找", "播放", "看", "短剧", "红果", "剧集", "推荐", "有没有", "什么"],
         Intent::DownloadBook | Intent::OfflineDownload => &[
             "离线下载", "下载离线包", "下载", "导出", "保存到本地", "保存成", "缓存", "整本", "离线", "离线阅读", "离线看",
             "把", "到", "为", "成", "格式", " txt", " md", " epub", "小说", "书", "这本", "帮我", "一下", "吧",
