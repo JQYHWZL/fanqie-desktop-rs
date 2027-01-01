@@ -271,7 +271,7 @@ impl ReaderPage {
                 } else if let Some(d) = crate::offline::read(&id) {
                     d.content
                 } else {
-                    match crate::chapters::get_chapter(api.clone(), &id, false).await {
+                    match crate::chapters::get_chapter_fast(api.clone(), &id).await {
                         Ok(d) => d.content,
                         Err(_) => str_of(&crate::webapi::get_chapter_content(&id).await["content"]),
                     }
@@ -311,7 +311,7 @@ impl ReaderPage {
                     "partial": false,
                 }));
             }
-            match crate::chapters::get_chapter(api, &id, false).await {
+            match crate::chapters::get_chapter_fast(api, &id).await {
                 Ok(d) => Ok(json!({ "content": d.content, "partial": false })),
                 Err(_) => {
                     let mut web = crate::webapi::get_chapter_content(&id).await;

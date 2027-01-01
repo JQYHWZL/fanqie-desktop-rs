@@ -88,9 +88,10 @@ impl BookSearch {
                 } else if let Some(d) = crate::offline::read(&cid) {
                     d.content
                 } else {
-                    crate::chapters::get_chapter(api.clone(), &cid, true)
+                    crate::chapters::fetch_background(api.as_ref(), &[cid.clone()], "")
                         .await
-                        .map(|d| d.content)
+                        .ok()
+                        .and_then(|m| m.get(&cid).map(|d| d.content.clone()))
                         .unwrap_or_default()
                 };
                 for para in content.split('\n') {
@@ -168,7 +169,7 @@ pub async fn search_book(api: Arc<crate::appapi::AppApi>, book_id: &str, query: 
         let content = if let Some(d) = crate::offline::read(cid) {
             d.content
         } else {
-            crate::chapters::get_chapter(api.clone(), cid, true)
+            crate::chapters::get_chapter_fast(api.clone(), cid)
                 .await
                 .map(|d| d.content)
                 .unwrap_or_default()
@@ -184,6 +185,7 @@ pub async fn search_book(api: Arc<crate::appapi::AppApi>, book_id: &str, query: 
         for s in found {
             hits.push(json!({
                 "chapterIndex": i + 1,
+                "bookId": book_id,
                 "chapterId": cid,
                 "chapterTitle": title,
                 "snippet": s,

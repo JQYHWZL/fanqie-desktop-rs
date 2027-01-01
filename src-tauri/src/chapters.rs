@@ -83,11 +83,20 @@ static LANE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// 正在排队或正在取的阅读请求数；有它在，离线下载先让路
 static READERS: AtomicUsize = AtomicUsize::new(0);
 
-async fn reader_lane() -> tokio::sync::MutexGuard<'static, ()> {
-    READERS.fetch_add(1, Ordering::SeqCst);
-    let g = LANE.lock().await;
-    READERS.fetch_sub(1, Ordering::SeqCst);
-    g
+/// 阅读优先：不抢 LANE，后台任务看到 READERS > 0 会自动让路，最大程度减少首章白等
+struct ReaderGuard;
+
+impl ReaderGuard {
+    fn enter() -> Self {
+        READERS.fetch_add(1, Ordering::SeqCst);
+        Self
+    }
+}
+
+impl Drop for ReaderGuard {
+    fn drop(&mut self) {
+        READERS.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 fn with<T>(f: impl FnOnce(&mut Cache) -> T) -> T {
@@ -214,14 +223,14 @@ pub async fn get_chapter(api: Arc<AppApi>, item_id: &str, background: bool) -> R
     };
 
     crate::spawn_bg(async move {
-        let lane = if background { background_lane(&api).await } else { reader_lane().await };
-        // 当前章单独先取、取到就返回：一次连后面几章一起请求，服务端耗时随章数明显增长
-        // （实测同一本书 1 章 1~7s，5 章 6~24s），用户会白等预取的那几章
+        let bg_guard = if background { Some(background_lane(&api).await) } else { None };
+        let reader_guard = (!background).then(ReaderGuard::enter);
+        // 当前章单独先取、只取一轮；失败立即交回调用方走网页兜底，绝不再睡 8 秒×2 重试
         let mut senders = senders;
         let pos = senders.iter().position(|(k, _)| *k == id).expect("当前章必在批次里");
         let (_, current_tx) = senders.remove(pos);
         let started = Instant::now();
-        let current: R<ChapterData> = match api.fetch_chapters(&[id.clone()], &book_id, 3).await {
+        let current: R<ChapterData> = match api.fetch_chapters(&[id.clone()], &book_id, 1).await {
             Ok(mut got) => match got.remove(&id).and_then(|x| to_data(&x)) {
                 Some(data) => {
                     write_cached(&id, &data);
@@ -239,7 +248,8 @@ pub async fn get_chapter(api: Arc<AppApi>, item_id: &str, background: bool) -> R
         }
         with(|c| c.inflight.remove(&id));
         let _ = current_tx.send(Some(current.clone()));
-        drop(lane);
+        drop(reader_guard);
+        drop(bg_guard);
 
         // 后面几章在后台取，和离线下载一样给阅读请求让路；拿不到（如未购买）不影响当前章
         let mut out: HashMap<String, ChapterData> = HashMap::new();
@@ -285,6 +295,21 @@ async fn background_lane(api: &AppApi) -> tokio::sync::MutexGuard<'static, ()> {
             return g;
         }
     }
+}
+
+/// 阅读器专用快速取章：命中缓存直接返回，否则单章一轮请求，不受后台任务 LANE 阻塞，也不触发预取风暴
+pub async fn get_chapter_fast(api: Arc<AppApi>, item_id: &str) -> R<ChapterData> {
+    if let Some(hit) = read_cached(item_id) {
+        return Ok(hit);
+    }
+    let id = item_id.to_string();
+    let _guard = ReaderGuard::enter();
+    let book_id = with(|c| c.books.get(&id).map(|(b, _)| b.clone())).unwrap_or_default();
+    let mut got = api.fetch_chapters(&[id.clone()], &book_id, 1).await?;
+    let data = got.remove(&id).and_then(|x| to_data(&x))
+        .ok_or_else(|| "该章节未能获取正文".to_string())?;
+    write_cached(&id, &data);
+    Ok(data)
 }
 
 /// 后台取一批（预取、离线下载）：阅读页有请求在排队就先让它，一批取完再看一眼，所以阅读最多等一批

@@ -236,35 +236,159 @@ impl AgentPage {
                 self.busy = false;
             }
         });
-        let acts = crate::agent::actions();
-        if !acts.is_empty() {
-            ui.add_space(10.0);
-            muted(ui, &p, "快捷操作");
-            ui.horizontal_wrapped(|ui| {
-                for a in &acts {
-                    let label = str_of(&a["label"]);
-                    let kind = str_of(&a["kind"]);
-                    let id = str_of(&a["id"]);
-                    let video = str_of(&a["video"]);
-                    if ui.add_sized([label.chars().count() as f32 * 13.0 + 24.0, 32.0],
-                        egui::Button::new(label)).clicked() {
-                        action = match kind.as_str() {
-                            "book" => Action::Nav(crate::gui::Nav::Book(id)),
-                            "read" => Action::Nav(crate::gui::Nav::Reader(id, String::new())),
-                            "drama" => Action::Nav(crate::gui::Nav::Drama(id, video)),
-                            "drama_home" => Action::Nav(crate::gui::Nav::DramaHome),
-                            "shelf" => Action::Nav(crate::gui::Nav::Shelf),
-                            "downloads" => Action::Nav(crate::gui::Nav::Downloads),
-                            "offline" => Action::Nav(crate::gui::Nav::Offline),
-                            "offline_dl" => Action::Offline(id),
-                            _ => Action::None,
-                        };
-                    }
-                }
-            });
+        let cards = crate::agent::cards();
+        if !cards.is_empty() {
+            action = render_cards(ui, c, &p, &cards);
         }
         action
     }
+}
+
+
+/// 渲染本地 Agent 生成的结构化卡片（书籍/短剧/书架/命中/提示/快捷按钮）
+fn render_cards(
+    ui: &mut egui::Ui,
+    c: &mut Ctx<'_>,
+    p: &crate::gui::theme::Palette,
+    cards: &[Value],
+) -> Action {
+    let mut action = Action::None;
+    for card in cards {
+        let kind = str_of(&card["type"]);
+        let title = str_of(&card["title"]);
+        let subtitle = str_of(&card["subtitle"]);
+        match kind.as_str() {
+            "info" => {
+                ui.add_space(10.0);
+                ui.group(|ui| {
+                    ui.set_width(ui.available_width() - 4.0);
+                    if !title.is_empty() {
+                        ui.label(RichText::new(&title).size(14.0).strong().color(p.text_primary));
+                    }
+                    ui.label(RichText::new(str_of(&card["text"])).size(13.0).color(p.text_secondary));
+                    if let Some(acts) = card["actions"].as_array() {
+                        draw_action_chips(ui, p, acts, &mut action);
+                    }
+                });
+            }
+            "books" | "dramas" | "shelf" => {
+                ui.add_space(10.0);
+                ui.group(|ui| {
+                    ui.set_width(ui.available_width() - 4.0);
+                    if !title.is_empty() {
+                        ui.label(RichText::new(&title).size(14.0).strong().color(p.text_primary));
+                    }
+                    if !subtitle.is_empty() {
+                        ui.label(RichText::new(&subtitle).size(11.0).color(p.text_secondary));
+                    }
+                    ui.add_space(6.0);
+                    for item in card["items"].as_array().into_iter().flatten() {
+                        let id = str_of(&item["id"]).or_else(|| str_of(&item["book"]["id"]));
+                        let name = str_of(&item["title"]).or_else(|| str_of(&item["book"]["title"]));
+                        let author = str_of(&item["author"]).or_else(|| str_of(&item["book"]["author"]));
+                        let cover = str_of(&item["cover"]).or_else(|| str_of(&item["book"]["cover"]));
+                        let vid = str_of(&item["firstVideoId"]);
+                        ui.horizontal(|ui| {
+                            let tex = c.covers.get(ui.ctx(), &cover);
+                            let (rect, _) = ui.allocate_exact_size(Vec2::new(34.0, 46.0), egui::Sense::hover());
+                            ui.painter().rect_filled(rect, CornerRadius::same(4), p.bg_card);
+                            if let Some(t) = tex {
+                                egui::Image::from_texture((t.id(), Vec2::new(34.0, 46.0)))
+                                    .fit_to_exact_size(Vec2::new(34.0, 46.0))
+                                    .corner_radius(CornerRadius::same(4))
+                                    .paint_at(ui, rect);
+                            }
+                            ui.vertical(|ui| {
+                                ui.add(Label::new(RichText::new(&name).size(13.0).strong().color(p.text_primary)).truncate());
+                                if !author.is_empty() {
+                                    ui.add(Label::new(RichText::new(&author).size(11.0).color(p.text_secondary)).truncate());
+                                }
+                                ui.horizontal(|ui| {
+                                    if kind == "dramas" {
+                                        if ui.small_button("播放").clicked() && !id.is_empty() {
+                                            action = Action::Nav(crate::gui::Nav::Drama(id.clone(), vid.clone()));
+                                        }
+                                    } else {
+                                        if ui.small_button("详情").clicked() && !id.is_empty() {
+                                            action = Action::Nav(crate::gui::Nav::Book(id.clone()));
+                                        }
+                                        if ui.small_button("阅读").clicked() && !id.is_empty() {
+                                            action = Action::Nav(crate::gui::Nav::Reader(id.clone(), String::new()));
+                                        }
+                                        if ui.small_button("离线包").clicked() && !id.is_empty() {
+                                            action = Action::Offline(id.clone());
+                                        }
+                                    }
+                                });
+                            });
+                        });
+                        ui.separator();
+                    }
+                });
+            }
+            "hits" => {
+                ui.add_space(10.0);
+                ui.group(|ui| {
+                    ui.set_width(ui.available_width() - 4.0);
+                    ui.label(RichText::new(&title).size(14.0).strong().color(p.text_primary));
+                    if !subtitle.is_empty() {
+                        ui.label(RichText::new(&subtitle).size(11.0).color(p.text_secondary));
+                    }
+                    egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                        for hit in card["items"].as_array().into_iter().flatten() {
+                            ui.label(RichText::new(format!("第 {} 章 · {}", str_of(&hit["chapterIndex"]), str_of(&hit["chapterTitle"])))
+                                .size(12.0).strong().color(p.text_primary));
+                            ui.label(RichText::new(str_of(&hit["snippet"])).size(11.0).color(p.text_secondary));
+                            if ui.small_button("跳转").clicked() {
+                                action = Action::Nav(crate::gui::Nav::Reader(
+                                    str_of(&hit["bookId"]), str_of(&hit["chapterId"])));
+                            }
+                            ui.separator();
+                        }
+                    });
+                });
+            }
+            "actions" => {
+                if let Some(acts) = card["actions"].as_array() {
+                    draw_action_chips(ui, p, acts, &mut action);
+                }
+            }
+            _ => {}
+        }
+    }
+    action
+}
+
+fn draw_action_chips(ui: &mut egui::Ui, p: &crate::gui::theme::Palette, acts: &[Value], action: &mut Action) {
+    ui.add_space(6.0);
+    ui.horizontal_wrapped(|ui| {
+        for a in acts {
+            let label = str_of(&a["label"]);
+            let kind = str_of(&a["kind"]);
+            let id = str_of(&a["id"]);
+            let video = str_of(&a["video"]);
+            if ui.add_sized([label.chars().count() as f32 * 13.0 + 24.0, 32.0],
+                egui::Button::new(label).fill(p.bg_secondary)).clicked() {
+                *action = match kind.as_str() {
+                    "book" => Action::Nav(crate::gui::Nav::Book(id)),
+                    "read" => Action::Nav(crate::gui::Nav::Reader(id, String::new())),
+                    "drama" => Action::Nav(crate::gui::Nav::Drama(id, video)),
+                    "drama_home" => Action::Nav(crate::gui::Nav::DramaHome),
+                    "shelf" => Action::Nav(crate::gui::Nav::Shelf),
+                    "downloads" => Action::Nav(crate::gui::Nav::Downloads),
+                    "offline" => Action::Nav(crate::gui::Nav::Offline),
+                    "offline_dl" => Action::Offline(id),
+                    "settings" => Action::Nav(crate::gui::Nav::Settings),
+                    "login" => Action::Login,
+                    "open_data" => {
+                        let _ = open::that(crate::util::data_dir());
+                        Action::None
+                    }
+                    _ => Action::None,
+                };
+            }
+        }
+    });
 }
 
 pub struct SettingsPage {
@@ -745,5 +869,14 @@ impl DownloadPrompt {
                 });
             });
         result
+    }
+}
+
+trait OrEmpty {
+    fn or_else(self, fallback: impl FnOnce() -> String) -> String;
+}
+impl OrEmpty for String {
+    fn or_else(self, fallback: impl FnOnce() -> String) -> String {
+        if self.is_empty() { fallback() } else { self }
     }
 }

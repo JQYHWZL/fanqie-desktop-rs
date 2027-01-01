@@ -21,6 +21,7 @@ pub mod fonts;
 pub mod gate;
 pub mod gui;
 pub mod hgsign;
+pub mod intent;
 pub mod hongguo;
 pub mod migrate;
 pub mod mcp;

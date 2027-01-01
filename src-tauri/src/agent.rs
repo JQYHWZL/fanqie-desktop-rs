@@ -12,13 +12,22 @@ use crate::util::{data_dir, str_of, R, Req};
 static HISTORY: Mutex<Option<Vec<Value>>> = Mutex::new(None);
 /// 最近一轮 Agent 给出的可执行动作，供界面渲染成按钮
 static ACTIONS: Mutex<Vec<Value>> = Mutex::new(Vec::new());
+static CARDS: Mutex<Vec<Value>> = Mutex::new(Vec::new());
 
 pub fn actions() -> Vec<Value> {
     ACTIONS.lock().unwrap().clone()
 }
 
+pub fn cards() -> Vec<Value> {
+    CARDS.lock().unwrap().clone()
+}
+
 fn set_actions(list: Vec<Value>) {
     *ACTIONS.lock().unwrap() = list;
+}
+
+fn set_cards(list: Vec<Value>) {
+    *CARDS.lock().unwrap() = list;
 }
 
 
@@ -252,6 +261,7 @@ pub async fn chat(api: Arc<AppApi>, message: String) -> R<Value> {
         return Err("请输入内容".into());
     }
     set_actions(vec![]);
+    set_cards(vec![]);
     let cfg = crate::settings::get();
     let key = str_of(&cfg["agentApiKey"]);
     let mode = if key.is_empty() { "local" } else { "llm" };
@@ -303,152 +313,220 @@ pub async fn chat(api: Arc<AppApi>, message: String) -> R<Value> {
         json!({ "role": "assistant", "content": str_of(&reply["reply"]) }),
     ]);
     set_actions(reply["actions"].as_array().cloned().unwrap_or_default());
+    set_cards(reply["cards"].as_array().cloned().unwrap_or_default());
     Ok(json!({ "reply": reply["reply"], "traces": reply["traces"], "mode": mode }))
 }
 
-/// 本地意图引擎：不配置大模型 key 也能直接干活，并返回可点击的结果按钮
+/// 本地意图引擎：轻量向量分类 + 关键词抽取 → 自动执行工具 → 生成结果卡片
 async fn local_agent(api: Arc<AppApi>, message: &str) -> R<Value> {
+    let parsed = intent::classify(message);
     let mut traces = vec![];
+    let mut cards: Vec<Value> = vec![];
     let mut actions: Vec<Value> = vec![];
-    let lower = message.to_lowercase();
-    let reply: String;
+    let mut reply = String::new();
+    let q = parsed.query.clone();
+    let fmt = parsed.format.clone();
+    let intent_label = format!("{} · 关键词：{}", intent_name(parsed.intent), if q.is_empty() { "无" } else { &q });
 
-    if lower.contains("数据") || lower.contains("存储") || lower.contains("目录") || lower.contains("设置") {
-        let cfg = crate::settings::get();
-        reply = format!(
-            "应用数据目录：{}\n下载目录：{}\n离线书目录：{}\n这些路径也可以在「设置」和「离线书架」直接查看、打开。",
-            str_of(&cfg["dataDir"]), str_of(&cfg["downloadDir"]),
-            crate::util::data_dir().join("offline").display()
-        );
-    } else if lower.contains("离线") {
-        let q = extract_query(message, &["离线下载", "下载离线", "离线", "缓存"]);
-        if q.is_empty() {
-            reply = "想离线下载哪本书？例如：离线下载《三体》，或在「离线书架」从书架一键下载。".into();
-        } else {
-            let found = call_tool(api.clone(), "search_books", &json!({ "query": q, "page": 0 })).await;
-            traces.push(json!({ "tool": "search_books", "args": { "query": q }, "result": found }));
-            let first = found["books"][0].clone();
-            let id = str_of(&first["id"]);
-            if id.is_empty() {
-                reply = format!("没有搜到「{q}」，换个书名试试。");
+    match parsed.intent {
+        intent::Intent::DataDir => {
+            let cfg = crate::settings::get();
+            reply = format!("数据：{}\n下载：{}\n离线：{}",
+                str_of(&cfg["dataDir"]), str_of(&cfg["downloadDir"]),
+                crate::util::data_dir().join("offline").display());
+            cards.push(json!({
+                "type": "info", "title": "本地数据目录", "text": reply,
+                "actions": [{ "label": "打开数据目录", "kind": "open_data", "id": "" },
+                            { "label": "离线书架", "kind": "offline", "id": "" }]
+            }));
+        }
+        intent::Intent::Settings => {
+            reply = "已识别为设置意图，可在设置页调整外观、阅读排版、下载、Agent 与 MCP 服务。".into();
+            actions.push(json!({ "label": "打开设置", "kind": "settings", "id": "" }));
+            cards.push(json!({ "type": "info", "title": "设置", "text": reply, "actions": actions }));
+        }
+        intent::Intent::Login => {
+            let v = call_tool(api.clone(), "login_status", &json!({})).await;
+            traces.push(json!({ "tool": "login_status", "args": {}, "result": v }));
+            let logged = v["loggedIn"].as_bool().unwrap_or(false);
+            reply = if logged { "番茄账号已登录。".into() } else { "当前未登录番茄账号，扫码登录后可解锁「新上架」「发现好书」等登录受限内容。".into() };
+            cards.push(json!({ "type": "info", "title": "登录状态", "text": reply,
+                "actions": if logged { vec![] } else { vec![json!({ "label": "扫码登录", "kind": "login", "id": "" })] }
+            }));
+        }
+        intent::Intent::Shelf => {
+            let v = call_tool(api.clone(), "get_bookshelf", &json!({})).await;
+            traces.push(json!({ "tool": "get_bookshelf", "args": {}, "result": v }));
+            let items = v["books"].as_array().cloned().unwrap_or_default();
+            reply = format!("本地书架共 {} 本。", v["count"]);
+            cards.push(json!({ "type": "shelf", "title": "本地书架", "subtitle": format!("共 {} 本", v["count"]), "items": items }));
+            actions.push(json!({ "label": "打开书架", "kind": "shelf", "id": "" }));
+        }
+        intent::Intent::OfflineDownload => {
+            if q.is_empty() {
+                reply = "请给出书名，例如：离线下载《三体》。".into();
+                cards.push(json!({ "type": "info", "title": "离线下载", "text": reply,
+                    "actions": [{ "label": "打开离线书架", "kind": "offline", "id": "" }] }));
             } else {
-                let res = call_tool(api.clone(), "offline_download", &json!({ "book_id": id })).await;
-                traces.push(json!({ "tool": "offline_download", "args": { "book_id": id }, "result": res }));
-                actions.push(json!({ "label": format!("打开《{}》阅读", str_of(&first["title"])), "kind": "read", "id": id }));
-                actions.push(json!({ "label": "查看离线书架", "kind": "offline", "id": "" }));
-                reply = format!("已开始后台下载《{}》的离线包，断网后也能阅读和书内搜索。", str_of(&first["title"]));
+                let found = call_tool(api.clone(), "search_books", &json!({ "query": q, "page": 0 })).await;
+                traces.push(json!({ "tool": "search_books", "args": { "query": q }, "result": found }));
+                let books = found["books"].as_array().cloned().unwrap_or_default();
+                if books.is_empty() {
+                    reply = format!("没有搜到「{q}」，换个书名试试。");
+                    cards.push(json!({ "type": "info", "title": "离线下载", "text": reply }));
+                } else {
+                    let first = &books[0];
+                    let id = str_of(&first["id"]);
+                    let title = str_of(&first["title"]);
+                    let res = call_tool(api.clone(), "offline_download", &json!({ "book_id": id })).await;
+                    traces.push(json!({ "tool": "offline_download", "args": { "book_id": id }, "result": res }));
+                    reply = format!("已开始后台下载《{title}》的离线包，断网后也能阅读和书内搜索。");
+                    cards.push(json!({ "type": "books", "title": "已加入离线下载", "subtitle": intent_label, "items": books.iter().take(3).cloned().collect::<Vec<_>>() }));
+                    actions.push(json!({ "label": "打开离线书架", "kind": "offline", "id": "" }));
+                    actions.push(json!({ "label": format!("阅读《{title}》"), "kind": "read", "id": id }));
+                }
             }
         }
-    } else if lower.contains("登录") || lower.contains("扫码") {
-        let v = call_tool(api.clone(), "login_status", &json!({})).await;
-        traces.push(json!({ "tool": "login_status", "args": {}, "result": v }));
-        reply = if v["loggedIn"].as_bool().unwrap_or(false) {
-            "番茄账号已登录，登录态相关内容可以直接访问。".into()
-        } else {
-            "当前未登录番茄账号。「新上架」「发现好书」等部分内容需要登录，请在侧边栏点「登录番茄账号」扫码解锁。".into()
-        };
-    } else if lower.contains("下载") || lower.contains("导出") {
-        let q = extract_query(message, &["下载", "导出", "保存到本地", "整本"]);
-        if q.is_empty() {
-            reply = "请告诉我书名，例如：下载《诡秘之主》为 epub。".into();
-        } else {
-            let found = call_tool(api.clone(), "search_books", &json!({ "query": q, "page": 0 })).await;
-            traces.push(json!({ "tool": "search_books", "args": { "query": q }, "result": found }));
-            let first = found["books"][0].clone();
-            let id = str_of(&first["id"]);
-            if id.is_empty() {
-                reply = format!("没有搜到「{q}」，换个关键词试试，或先检查登录状态。");
+        intent::Intent::DownloadBook => {
+            if q.is_empty() {
+                reply = "请告诉我书名，例如：下载《诡秘之主》为 epub。".into();
+                cards.push(json!({ "type": "info", "title": "本地导出", "text": reply }));
             } else {
-                let fmt = if lower.contains("epub") { "epub" } else if lower.contains("md") || lower.contains("markdown") { "md" } else { "txt" };
-                let res = call_tool(api.clone(), "download_novel", &json!({ "book_id": id, "format": fmt })).await;
-                traces.push(json!({ "tool": "download_novel", "args": { "book_id": id, "format": fmt }, "result": res }));
-                actions.push(json!({ "label": "查看本地下载", "kind": "downloads", "id": "" }));
-                actions.push(json!({ "label": "下载离线包", "kind": "offline_dl", "id": id }));
-                reply = format!("已开始后台下载《{}》（{}），进度可在「本地下载」页查看。", str_of(&first["title"]), fmt.to_uppercase());
+                let found = call_tool(api.clone(), "search_books", &json!({ "query": q, "page": 0 })).await;
+                traces.push(json!({ "tool": "search_books", "args": { "query": q }, "result": found }));
+                let books = found["books"].as_array().cloned().unwrap_or_default();
+                if books.is_empty() {
+                    reply = format!("没有搜到「{q}」，换个关键词试试。");
+                    cards.push(json!({ "type": "info", "title": "本地导出", "text": reply }));
+                } else {
+                    let first = &books[0];
+                    let id = str_of(&first["id"]);
+                    let title = str_of(&first["title"]);
+                    let res = call_tool(api.clone(), "download_novel", &json!({ "book_id": id, "format": fmt })).await;
+                    traces.push(json!({ "tool": "download_novel", "args": { "book_id": id, "format": fmt }, "result": res }));
+                    reply = format!("已开始后台导出《{title}》（{}）。", fmt.to_uppercase());
+                    cards.push(json!({ "type": "books", "title": "已开始导出", "subtitle": intent_label, "items": books.iter().take(3).cloned().collect::<Vec<_>>() }));
+                    actions.push(json!({ "label": "查看本地下载", "kind": "downloads", "id": "" }));
+                    actions.push(json!({ "label": "下载离线包", "kind": "offline_dl", "id": id }));
+                }
             }
         }
-    } else if lower.contains("书架") && !lower.contains("加") {
-        let v = call_tool(api.clone(), "get_bookshelf", &json!({})).await;
-        traces.push(json!({ "tool": "get_bookshelf", "args": {}, "result": v }));
-        let n = v["count"].as_u64().unwrap_or(0);
-        let titles: Vec<String> = v["books"].as_array().map(|a| a.iter().take(5)
-            .map(|b| str_of(&b["title"])).filter(|s| !s.is_empty()).collect()).unwrap_or_default();
-        actions.push(json!({ "label": "打开书架", "kind": "shelf", "id": "" }));
-        reply = format!("本地书架共 {n} 本{}。", if titles.is_empty() { String::new() } else { format!("：{}", titles.join("、")) });
-    } else if lower.contains("短剧") {
-        let q = extract_query(message, &["短剧", "找", "搜", "看"]);
-        if q.is_empty() {
-            reply = "想找哪部短剧？例如：搜短剧《闪婚》。".into();
-        } else {
-            let v = call_tool(api.clone(), "search_dramas", &json!({ "query": q })).await;
-            traces.push(json!({ "tool": "search_dramas", "args": { "query": q }, "result": v }));
-            let items = v["items"].as_array().map(|a| a.iter().take(5).collect::<Vec<_>>()).unwrap_or_default();
-            if items.is_empty() {
-                reply = format!("没有搜到相关短剧「{q}」，或该内容需要登录。");
+        intent::Intent::SearchDramas => {
+            let dq = if q.is_empty() { "短剧".to_string() } else { q.clone() };
+            let v = call_tool(api.clone(), "search_dramas", &json!({ "query": dq })).await;
+            traces.push(json!({ "tool": "search_dramas", "args": { "query": dq }, "result": v }));
+            let items = v["items"].as_array().cloned().unwrap_or_default();
+            reply = if items.is_empty() {
+                format!("没有搜到相关短剧「{dq}」。")
             } else {
-                let titles: Vec<String> = items.iter().map(|i| str_of(&i["title"])).filter(|s| !s.is_empty()).collect();
-                if let Some(first) = items.first() {
-                    let sid = str_of(&first["id"]);
-                    let vid = str_of(&first["firstVideoId"]);
-                    if !sid.is_empty() {
-                        actions.push(json!({ "label": format!("播放《{}》", titles.first().cloned().unwrap_or_default()), "kind": "drama", "id": sid, "video": vid }));
+                format!("搜到 {} 部短剧：{}。", items.len(),
+                    items.iter().take(4).map(|i| str_of(&i["title"])).collect::<Vec<_>>().join("、"))
+            };
+            cards.push(json!({ "type": "dramas", "title": "短剧搜索结果", "subtitle": intent_label, "items": items.iter().take(8).cloned().collect::<Vec<_>>() }));
+            if let Some(first) = items.first() {
+                let sid = str_of(&first["id"]);
+                if !sid.is_empty() {
+                    actions.push(json!({ "label": "播放第一部", "kind": "drama", "id": sid, "video": str_of(&first["firstVideoId"]) }));
+                }
+            }
+            actions.push(json!({ "label": "打开短剧发现", "kind": "drama_home", "id": "" }));
+        }
+        intent::Intent::BookDetail | intent::Intent::ReadBook | intent::Intent::BookSearch => {
+            // 这些操作需要具体书籍：先从书架匹配，再按关键词搜书
+            let shelf = call_tool(api.clone(), "get_bookshelf", &json!({})).await;
+            let mut matched = String::new();
+            if !q.is_empty() {
+                for b in shelf["books"].as_array().into_iter().flatten() {
+                    let t = str_of(&b["title"]);
+                    if t.contains(&q) || q.contains(&t) {
+                        matched = str_of(&b["id"]);
+                        break;
                     }
                 }
-                actions.push(json!({ "label": "打开短剧发现", "kind": "drama_home", "id": "" }));
-                reply = format!("搜到这些短剧：{}。点下方按钮可直接播放。", titles.join("、"));
             }
-        }
-    } else {
-        // 默认当作书名/作者直接搜索，不再只回一段帮助文案
-        let q = extract_query(message, &["搜一下", "搜索", "找一本", "找", "有没有", "关于", "小说", "帮我", "推荐"]);
-        if q.is_empty() {
-            reply = "直接输入书名或作者我就会去搜，例如「三体」「诡秘之主」；也可以说「离线下载《三体》」「查看书架」。".into();
-        } else {
-            let v = call_tool(api.clone(), "search_books", &json!({ "query": q, "page": 0 })).await;
-            traces.push(json!({ "tool": "search_books", "args": { "query": q }, "result": v }));
-            let books = v["books"].as_array().map(|a| a.iter().take(8).collect::<Vec<_>>()).unwrap_or_default();
-            if books.is_empty() {
-                reply = format!("没找到「{q}」相关书籍。可以点「搜索」页加载更多结果或换关键词。");
+            if matched.is_empty() && !q.is_empty() {
+                let found = call_tool(api.clone(), "search_books", &json!({ "query": q, "page": 0 })).await;
+                traces.push(json!({ "tool": "search_books", "args": { "query": q }, "result": found }));
+                let books = found["books"].as_array().cloned().unwrap_or_default();
+                if !books.is_empty() {
+                    matched = str_of(&books[0]["id"]);
+                    cards.push(json!({ "type": "books", "title": "匹配到的书籍", "subtitle": intent_label, "items": books.iter().take(4).cloned().collect::<Vec<_>>() }));
+                }
+            }
+            if matched.is_empty() {
+                reply = format!("请指定书名，例如：{}《三体》。", intent_name(parsed.intent));
+                cards.push(json!({ "type": "info", "title": intent_name(parsed.intent), "text": reply }));
             } else {
-                let lines: Vec<String> = books.iter().enumerate().map(|(i, b)| {
-                    format!("{}. 《{}》 · {}", i + 1, str_of(&b["title"]), str_of(&b["author"]))
-                }).collect();
-                for b in books.iter().take(3) {
-                    let id = str_of(&b["id"]);
-                    let title = str_of(&b["title"]);
-                    if !id.is_empty() {
-                        actions.push(json!({ "label": format!("打开《{title}》"), "kind": "book", "id": id }));
+                match parsed.intent {
+                    intent::Intent::BookSearch => {
+                        let v = call_tool(api.clone(), "search_in_book", &json!({ "book_id": matched, "query": q })).await;
+                        traces.push(json!({ "tool": "search_in_book", "args": { "book_id": matched, "query": q }, "result": v }));
+                        reply = format!("在书中扫描 {} 章，找到 {} 处命中。", v["scanned"], v["hitCount"]);
+                        cards.push(json!({ "type": "hits", "title": "书内搜索命中", "subtitle": format!("关键词：{q} · {} 处", v["hitCount"]), "items": v["hits"].as_array().cloned().unwrap_or_default().iter().take(12).cloned().collect::<Vec<_>>() }));
+                    }
+                    intent::Intent::ReadBook => {
+                        reply = format!("已定位到书籍 {matched}，点击下方按钮打开阅读。");
+                        actions.push(json!({ "label": "打开阅读", "kind": "read", "id": matched }));
+                    }
+                    _ => {
+                        reply = format!("已定位到书籍 {matched}，点击下方按钮查看详情或目录。");
+                        actions.push(json!({ "label": "打开详情", "kind": "book", "id": matched }));
                     }
                 }
+            }
+        }
+        _ => {
+            // 默认按书名/作者搜索，直接生成书籍卡片
+            if q.is_empty() {
+                reply = "直接输入书名或作者我就会去搜，例如「三体」「离线下载《诡秘之主》」「搜短剧闪婚」。".into();
+                cards.push(json!({ "type": "info", "title": "本地意图助手", "text": reply }));
+            } else {
+                let v = call_tool(api.clone(), "search_books", &json!({ "query": q, "page": 0 })).await;
+                traces.push(json!({ "tool": "search_books", "args": { "query": q }, "result": v }));
+                let books = v["books"].as_array().cloned().unwrap_or_default();
+                reply = if books.is_empty() {
+                    format!("没找到「{q}」相关书籍，可在「搜索」页加载更多或换关键词。")
+                } else {
+                    format!("找到 {} 本相关小说。", v["total"])
+                };
+                cards.push(json!({
+                    "type": "books",
+                    "title": if books.is_empty() { "搜索结果" } else { "小说搜索结果" },
+                    "subtitle": format!("{} · 识别意图：{}", if q.is_empty() { "" } else { &q }, intent_name(parsed.intent)),
+                    "items": books.iter().take(8).cloned().collect::<Vec<_>>(),
+                }));
                 if let Some(first) = books.first() {
                     let id = str_of(&first["id"]);
                     if !id.is_empty() {
+                        actions.push(json!({ "label": "打开详情", "kind": "book", "id": id }));
                         actions.push(json!({ "label": "下载离线包", "kind": "offline_dl", "id": id }));
                     }
                 }
-                reply = format!("找到 {} 本相关小说：\n{}\n点下方按钮打开详情或下载离线包。", v["total"], lines.join("\n"));
             }
         }
     }
-    Ok(json!({ "reply": reply, "traces": traces, "actions": actions }))
+
+    if !actions.is_empty() {
+        cards.push(json!({ "type": "actions", "actions": actions }));
+    }
+    Ok(json!({ "reply": reply, "traces": traces, "actions": actions, "cards": cards, "intent": intent_name(parsed.intent) }))
 }
 
-fn extract_query(msg: &str, prefixes: &[&str]) -> String {
-    let mut s = msg.trim().to_string();
-    for p in prefixes {
-        if let Some(pos) = s.find(p) {
-            s = s[pos + p.len()..].to_string();
-            break;
-        }
+fn intent_name(i: intent::Intent) -> &'static str {
+    match i {
+        intent::Intent::SearchBooks => "搜索小说",
+        intent::Intent::SearchDramas => "搜索短剧",
+        intent::Intent::DownloadBook => "导出本地文件",
+        intent::Intent::OfflineDownload => "离线下载",
+        intent::Intent::Shelf => "查看书架",
+        intent::Intent::BookDetail => "书籍详情",
+        intent::Intent::ReadBook => "打开阅读",
+        intent::Intent::BookSearch => "书内搜索",
+        intent::Intent::Login => "登录状态",
+        intent::Intent::Settings => "应用设置",
+        intent::Intent::DataDir => "数据目录",
+        intent::Intent::Help => "功能说明",
     }
-    for p in prefixes {
-        s = s.replace(p, " ");
-    }
-    s.replace('《', "").replace('》', "")
-        .replace('“', "").replace('”', "")
-        .replace('"', "").replace('\'', "")
-        .replace('，', " ").replace('。', " ").replace('、', " ")
-        .trim().to_string()
 }
 
 trait OrEmpty {
