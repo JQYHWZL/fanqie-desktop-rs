@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::{mpsc, Arc, Mutex};
 
-use egui::{Align, Color32, Context, CornerRadius, Layout, Response, RichText, Stroke, StrokeKind, Ui, Vec2};
+use egui::{Align, Color32, Context, CornerRadius, Layout, Rect, Response, RichText, Stroke, StrokeKind, Ui, Vec2};
 use serde_json::Value;
 
 use crate::gui::theme::{palette, Palette};
@@ -265,7 +265,7 @@ pub fn book_grid(
                 egui::Image::from_texture((t.id(), Vec2::new(card_w, cover_h)))
                     .fit_to_exact_size(Vec2::new(card_w, cover_h))
                     .corner_radius(CornerRadius::same(8))
-                    .paint_at(cell_ui, cover_rect.rect);
+                    .paint_at(&cell_ui, cover_rect.rect);
             } else {
                 painter.rect_stroke(
                     cover_rect.rect,

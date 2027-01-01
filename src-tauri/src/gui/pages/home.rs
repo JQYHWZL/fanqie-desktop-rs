@@ -268,7 +268,7 @@ impl ShelfPage {
                     egui::Image::from_texture((t.id(), Vec2::new(card_w, cover_h)))
                         .fit_to_exact_size(Vec2::new(card_w, cover_h))
                         .corner_radius(egui::CornerRadius::same(8))
-                        .paint_at(cui, r.rect);
+                        .paint_at(&cui, r.rect);
                 } else {
                     cui.painter().rect_stroke(
                         r.rect,
@@ -514,7 +514,7 @@ impl SearchPage {
                         egui::Image::from_texture((t.id(), Vec2::new(card_w, cover_h)))
                             .fit_to_exact_size(Vec2::new(card_w, cover_h))
                             .corner_radius(egui::CornerRadius::same(8))
-                            .paint_at(cui, r.rect);
+                            .paint_at(&cui, r.rect);
                     }
                     if r.clicked() {
                         action = Action::Nav(Nav::Drama(sid.clone(), vid.clone()));
