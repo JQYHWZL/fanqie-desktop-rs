@@ -3,7 +3,7 @@
 use egui::{Label, RichText, Ui, Vec2};
 use serde_json::{json, Value};
 
-use crate::gui::common::{book_grid, ghost_button, login_gate, muted, page_title, primary_button, AsyncVal, CoverCache};
+use crate::gui::common::{book_grid, ghost_button, login_gate, muted, page_title, primary_button, underline_tabs, AsyncVal, CoverCache};
 use crate::gui::pages::{books_of, first_id, Action, Ctx};
 use crate::gui::theme::palette;
 use crate::gui::Nav;
@@ -21,6 +21,7 @@ const CHANNELS: &[(i64, &str)] = &[
 pub struct HomePage {
     pub board: String,
     pub channel: Option<i64>,
+    channel_sel: String,
     board_data: AsyncVal<Value>,
     channel_data: AsyncVal<Value>,
 }
@@ -30,6 +31,7 @@ impl Default for HomePage {
         Self {
             board: "recommend".into(),
             channel: None,
+            channel_sel: "榜单".into(),
             board_data: AsyncVal::new(),
             channel_data: AsyncVal::new(),
         }
@@ -43,18 +45,18 @@ impl HomePage {
         let mut action = Action::None;
 
         // 频道条（与原版一致的暖调下划线 tab）
-        ui.horizontal_wrapped(|ui| {
-            if ui.selectable_label(self.channel.is_none(), "榜单").clicked() {
+        let channel_tabs: Vec<(String, String)> = std::iter::once(("榜单".to_string(), "榜单".to_string()))
+            .chain(CHANNELS.iter().map(|(t, n)| (t.to_string(), n.to_string())))
+            .collect();
+        let refs: Vec<(&str, &str)> = channel_tabs.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+        if underline_tabs(ui, &p, &refs, &mut self.channel_sel) {
+            if self.channel_sel == "榜单" {
                 self.channel = None;
-                return;
+            } else {
+                self.channel = self.channel_sel.parse::<i64>().ok();
+                self.channel_data.reset();
             }
-            for (tab, name) in CHANNELS {
-                if ui.selectable_label(self.channel == Some(*tab), *name).clicked() {
-                    self.channel = Some(*tab);
-                    self.channel_data.reset();
-                }
-            }
-        });
+        }
         ui.add_space(8.0);
         ui.separator();
         ui.add_space(16.0);
@@ -125,16 +127,16 @@ impl HomePage {
 
         // 榜单 tab
         let boards = crate::rank::get_rank_boards();
-        ui.horizontal_wrapped(|ui| {
-            for b in boards.as_array().into_iter().flatten() {
-                let id = str_of(&b["id"]);
-                let name = str_of(&b["name"]);
-                if ui.selectable_label(self.board == id, name).clicked() {
-                    self.board = id;
-                    self.board_data.reset();
-                }
-            }
-        });
+        let board_tabs: Vec<(String, String)> = boards
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|b| (str_of(&b["id"]), str_of(&b["name"])))
+            .collect();
+        let refs: Vec<(&str, &str)> = board_tabs.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+        if underline_tabs(ui, &p, &refs, &mut self.board) {
+            self.board_data.reset();
+        }
         ui.add_space(16.0);
 
         let board = self.board.clone();

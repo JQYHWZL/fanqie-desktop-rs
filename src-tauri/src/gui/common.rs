@@ -119,6 +119,7 @@ impl CoverCache {
                     );
                     let tex = ctx.load_texture(&u, color, egui::TextureOptions::LINEAR);
                     self.textures.insert(u, tex);
+                    ctx.request_repaint();
                 }
             }
         }
@@ -152,6 +153,41 @@ pub fn section_title(ui: &mut Ui, p: &Palette, title: &str) {
 pub fn page_title(ui: &mut Ui, p: &Palette, title: &str) {
     ui.label(RichText::new(title).size(20.0).strong().color(p.text_primary));
     ui.add_space(20.0);
+}
+
+/// 原版下划线 tab（选中态为陶土橙下划线，无背景块）
+pub fn underline_tabs(ui: &mut Ui, p: &Palette, items: &[(&str, &str)], selected: &mut String) -> bool {
+    let mut changed = false;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 22.0;
+        for (id, label) in items {
+            let active = *id == selected.as_str();
+            let w = label.chars().count() as f32 * 14.0 + 8.0;
+            let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 32.0), egui::Sense::click());
+            let color = if active { p.text_primary } else { p.text_secondary };
+            ui.painter().text(
+                egui::pos2(rect.left(), rect.center().y),
+                egui::Align2::LEFT_CENTER,
+                *label,
+                egui::FontId::proportional(14.0),
+                color,
+            );
+            if active {
+                ui.painter().line_segment(
+                    [
+                        egui::pos2(rect.left(), rect.bottom() - 2.0),
+                        egui::pos2(rect.right(), rect.bottom() - 2.0),
+                    ],
+                    Stroke::new(2.0, p.accent),
+                );
+            }
+            if resp.clicked() {
+                *selected = (*id).to_string();
+                changed = true;
+            }
+        }
+    });
+    changed
 }
 
 pub fn muted(ui: &mut Ui, p: &Palette, text: &str) {

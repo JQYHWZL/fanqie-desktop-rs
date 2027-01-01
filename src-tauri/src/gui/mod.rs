@@ -48,6 +48,7 @@ pub struct App {
     toast: Option<(String, f64)>,
     dark: bool,
     appearance: String,
+    centered: bool,
 }
 
 impl App {
@@ -57,7 +58,7 @@ impl App {
         let dark = appearance == "dark";
         theme::apply_style(ctx, dark);
         Self {
-            nav: Nav::Shelf,
+            nav: Nav::Home,
             back: Vec::new(),
             home: HomePage::default(),
             shelf: ShelfPage::default(),
@@ -76,6 +77,7 @@ impl App {
             toast: None,
             dark,
             appearance,
+            centered: false,
         }
     }
 
@@ -318,6 +320,12 @@ fn draw_nav_icon(painter: &egui::Painter, origin: Pos2, kind: u8, color: Color32
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // 后台异步请求（榜单、搜索、封面）完成后需要及时刷新，避免卡在「正在加载」直到有鼠标交互
+        ctx.request_repaint_after(std::time::Duration::from_millis(120));
+        if !self.centered {
+            self.centered = true;
+            center_window_once();
+        }
         let appearance = crate::store::get_appearance();
         if appearance != self.appearance {
             self.appearance = appearance;
@@ -448,32 +456,65 @@ fn load_icon() -> egui::IconData {
     }
 }
 
-fn center_position() -> Option<[f32; 2]> {
-    #[cfg(windows)]
-    {
-        use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
-        let w = unsafe { GetSystemMetrics(SM_CXSCREEN) } as f32;
-        let h = unsafe { GetSystemMetrics(SM_CYSCREEN) } as f32;
-        Some([((w - 1240.0) / 2.0).max(0.0), ((h - 820.0) / 2.0).max(0.0)])
+/// 用物理像素把主窗口居中，避开 DPI 缩放导致的位置偏移
+#[cfg(windows)]
+fn center_window_once() {
+    use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+    use windows::Win32::System::Threading::GetCurrentProcessId;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetSystemMetrics, GetWindowRect, GetWindowThreadProcessId, MoveWindow,
+        SM_CXSCREEN, SM_CYSCREEN,
+    };
+
+    struct Finder {
+        pid: u32,
+        found: Option<HWND>,
     }
-    #[cfg(not(windows))]
-    {
-        None
+    unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> windows::core::BOOL {
+        let f = &mut *(lparam.0 as *mut Finder);
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == f.pid {
+            let mut r = RECT::default();
+            if GetWindowRect(hwnd, &mut r).is_ok()
+                && (r.right - r.left) > 400
+                && (r.bottom - r.top) > 300
+            {
+                f.found = Some(hwnd);
+                return windows::core::BOOL(0);
+            }
+        }
+        windows::core::BOOL(1)
+    }
+    unsafe {
+        let mut f = Finder { pid: GetCurrentProcessId(), found: None };
+        let _ = EnumWindows(Some(cb), LPARAM(&mut f as *mut _ as isize));
+        if let Some(hwnd) = f.found {
+            let mut r = RECT::default();
+            if GetWindowRect(hwnd, &mut r).is_ok() {
+                let w = r.right - r.left;
+                let h = r.bottom - r.top;
+                let x = (GetSystemMetrics(SM_CXSCREEN) - w) / 2;
+                let y = (GetSystemMetrics(SM_CYSCREEN) - h) / 2;
+                let _ = MoveWindow(hwnd, x, y, w, h, true);
+            }
+        }
     }
 }
 
+#[cfg(not(windows))]
+fn center_window_once() {}
+
 pub fn run() {
-    let mut viewport = egui::ViewportBuilder::default()
+    let viewport = egui::ViewportBuilder::default()
         .with_title("番茄小说")
         .with_inner_size([1240.0, 820.0])
         .with_min_inner_size([820.0, 600.0])
         .with_icon(load_icon());
-    if let Some(pos) = center_position() {
-        viewport = viewport.with_position(pos);
-    }
     let options = eframe::NativeOptions {
         viewport,
         renderer: eframe::Renderer::Glow,
+        vsync: true,
         ..Default::default()
     };
     if let Err(e) = eframe::run_native(
