@@ -224,7 +224,7 @@ pub fn login_gate(ui: &mut Ui, p: &Palette, feature: &str, reason: &str, on_logi
     });
 }
 
-/// 与原版一致的 3:4 书卡网格：按可用宽度固定列数分行，绝不横向溢出
+/// 与原版一致的 3:4 书卡网格：按可用宽度固定列数折行，绝不横向溢出
 pub fn book_grid(
     ui: &mut Ui,
     ctx: &Context,
@@ -241,69 +241,65 @@ pub fn book_grid(
     let cover_h = card_w * 4.0 / 3.0;
 
     for row in books.chunks(cols) {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 20.0;
-            for b in row {
-                let id = str_of(&b["id"]);
-                let title = str_of(&b["title"]);
-                let author = str_of(&b["author"]);
-                let cover = str_of(&b["cover"]);
-                ui.allocate_ui_with_layout(
-                    Vec2::new(card_w, 0.0),
-                    Layout::top_down(Align::Min),
-                    |ui| {
-                        ui.set_width(card_w);
-                        let tex = covers.get(ctx, &cover);
-                        let cover_rect = ui.allocate_response(Vec2::new(card_w, cover_h), egui::Sense::click());
-                        let painter = ui.painter();
-                        painter.rect_filled(cover_rect.rect, CornerRadius::same(8), p.bg_card);
-                        if let Some(t) = tex {
-                            egui::Image::from_texture((t.id(), Vec2::new(card_w, cover_h)))
-                                .fit_to_exact_size(Vec2::new(card_w, cover_h))
-                                .corner_radius(CornerRadius::same(8))
-                                .paint_at(ui, cover_rect.rect);
-                        } else {
-                            painter.rect_stroke(
-                                cover_rect.rect,
-                                CornerRadius::same(8),
-                                Stroke::new(1.0, p.border),
-                                StrokeKind::Inside,
-                            );
-                        }
-                        if cover_rect.clicked() && !id.is_empty() {
-                            *on_open = Some(id.clone());
-                        }
-                        ui.add_space(8.0);
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(&title).size(14.0).color(p.text_primary),
-                            )
-                            .truncate(),
-                        );
-                        ui.add_space(2.0);
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(&author).size(12.0).color(p.text_secondary),
-                            )
-                            .truncate(),
-                        );
-                        ui.add_space(6.0);
-                        if !id.is_empty()
-                            && ui.add_sized(
-                                [card_w, 30.0],
-                                egui::Button::new(RichText::new("下载到本地").size(12.0))
-                                    .fill(if cover_rect.hovered() { p.hover_fill } else { p.bg_secondary })
-                                    .stroke(Stroke::new(1.0, p.border))
-                                    .corner_radius(CornerRadius::same(8)),
-                            )
-                            .clicked()
-                        {
-                            *on_download = Some(id.clone());
-                        }
-                    },
+        let base = ui.cursor().min;
+        for (i, b) in row.iter().enumerate() {
+            let cell = Rect::from_min_size(
+                egui::pos2(base.x + i as f32 * (card_w + 20.0), base.y),
+                Vec2::new(card_w, cover_h + 92.0),
+            );
+            let mut cell_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(cell)
+                    .layout(Layout::top_down(Align::Min)),
+            );
+            cell_ui.set_width(card_w);
+            let id = str_of(&b["id"]);
+            let title = str_of(&b["title"]);
+            let author = str_of(&b["author"]);
+            let cover = str_of(&b["cover"]);
+            let tex = covers.get(ctx, &cover);
+            let cover_rect = cell_ui.allocate_response(Vec2::new(card_w, cover_h), egui::Sense::click());
+            let painter = cell_ui.painter();
+            painter.rect_filled(cover_rect.rect, CornerRadius::same(8), p.bg_card);
+            if let Some(t) = tex {
+                egui::Image::from_texture((t.id(), Vec2::new(card_w, cover_h)))
+                    .fit_to_exact_size(Vec2::new(card_w, cover_h))
+                    .corner_radius(CornerRadius::same(8))
+                    .paint_at(cell_ui, cover_rect.rect);
+            } else {
+                painter.rect_stroke(
+                    cover_rect.rect,
+                    CornerRadius::same(8),
+                    Stroke::new(1.0, p.border),
+                    StrokeKind::Inside,
                 );
             }
-        });
-        ui.add_space(22.0);
+            if cover_rect.clicked() && !id.is_empty() {
+                *on_open = Some(id.clone());
+            }
+            cell_ui.add_space(8.0);
+            cell_ui.add(
+                egui::Label::new(RichText::new(&title).size(14.0).color(p.text_primary)).truncate(),
+            );
+            cell_ui.add_space(2.0);
+            cell_ui.add(
+                egui::Label::new(RichText::new(&author).size(12.0).color(p.text_secondary)).truncate(),
+            );
+            cell_ui.add_space(6.0);
+            if !id.is_empty()
+                && cell_ui
+                    .add_sized(
+                        [card_w, 30.0],
+                        egui::Button::new(RichText::new("下载到本地").size(12.0))
+                            .fill(if cover_rect.hovered() { p.hover_fill } else { p.bg_secondary })
+                            .stroke(Stroke::new(1.0, p.border))
+                            .corner_radius(CornerRadius::same(8)),
+                    )
+                    .clicked()
+            {
+                *on_download = Some(id.clone());
+            }
+        }
+        ui.allocate_space(Vec2::new(avail, cover_h + 114.0));
     }
 }

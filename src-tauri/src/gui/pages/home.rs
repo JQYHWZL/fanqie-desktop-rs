@@ -242,70 +242,67 @@ impl ShelfPage {
         let card_w = (avail - 20.0 * (cols - 1) as f32) / cols as f32;
         let cover_h = card_w * 4.0 / 3.0;
         let covers: &mut CoverCache = &mut *c.covers;
+        let row_h = cover_h + 130.0;
         for row in items.chunks(cols) {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 20.0;
-                for item in row {
-                    let book = &item["book"];
-                    let id = str_of(&book["id"]);
-                    let title = str_of(&book["title"]);
-                    let author = str_of(&book["author"]);
-                    let cover = str_of(&book["cover"]);
-                    let last = str_of(&item["lastReadChapterTitle"]);
-                    let progress = item["progress"].as_f64().unwrap_or(0.0);
-                    let tex = covers.get(ui.ctx(), &cover);
-                    ui.allocate_ui_with_layout(
-                        Vec2::new(card_w, 0.0),
-                        egui::Layout::top_down(egui::Align::Min),
-                        |ui| {
-                            ui.set_width(card_w);
-                            let r = ui.allocate_response(Vec2::new(card_w, cover_h), egui::Sense::click());
-                            ui.painter().rect_filled(r.rect, egui::CornerRadius::same(8), p.bg_card);
-                            if let Some(t) = tex {
-                                egui::Image::from_texture((t.id(), Vec2::new(card_w, cover_h)))
-                                    .fit_to_exact_size(Vec2::new(card_w, cover_h))
-                                    .corner_radius(egui::CornerRadius::same(8))
-                                    .paint_at(ui, r.rect);
-                            } else {
-                                ui.painter().rect_stroke(
-                                    r.rect,
-                                    egui::CornerRadius::same(8),
-                                    egui::Stroke::new(1.0, p.border),
-                                    egui::StrokeKind::Inside,
-                                );
-                            }
-                            if r.clicked() {
-                                let last_id = str_of(&item["lastReadChapterId"]);
-                                action = Action::Nav(Nav::Reader(id.clone(), last_id));
-                            }
-                            ui.add_space(8.0);
-                            ui.set_width(card_w);
-                            ui.add(Label::new(RichText::new(&title).size(14.0).color(p.text_primary)).truncate());
-                            ui.add(Label::new(RichText::new(&author).size(12.0).color(p.text_secondary)).truncate());
-                            if !last.is_empty() {
-                                ui.add(Label::new(RichText::new(&last).size(11.0).color(p.text_secondary)).truncate());
-                            }
-                            if progress >= 1.0 {
-                                ui.add(Label::new(
-                                    RichText::new(format!("已读 {:.0}%", progress))
-                                        .size(11.0)
-                                        .color(p.text_secondary),
-                                ));
-                            }
-                            ui.horizontal(|ui| {
-                                if ui.add_sized([60.0, 28.0], egui::Button::new("详情")).clicked() {
-                                    action = Action::Nav(Nav::Book(id.clone()));
-                                }
-                                if ui.add_sized([60.0, 28.0], egui::Button::new("续读")).clicked() {
-                                    let last_id = str_of(&item["lastReadChapterId"]);
-                                    action = Action::Nav(Nav::Reader(id.clone(), last_id));
-                                }
-                            });
-                        },
+            let base = ui.cursor().min;
+            for (i, item) in row.iter().enumerate() {
+                let cell = egui::Rect::from_min_size(
+                    egui::pos2(base.x + i as f32 * (card_w + 20.0), base.y),
+                    Vec2::new(card_w, row_h),
+                );
+                let mut cui = ui.new_child(
+                    egui::UiBuilder::new().max_rect(cell).layout(egui::Layout::top_down(egui::Align::Min)),
+                );
+                cui.set_width(card_w);
+                let book = &item["book"];
+                let id = str_of(&book["id"]);
+                let title = str_of(&book["title"]);
+                let author = str_of(&book["author"]);
+                let cover = str_of(&book["cover"]);
+                let last = str_of(&item["lastReadChapterTitle"]);
+                let progress = item["progress"].as_f64().unwrap_or(0.0);
+                let tex = covers.get(cui.ctx(), &cover);
+                let r = cui.allocate_response(Vec2::new(card_w, cover_h), egui::Sense::click());
+                cui.painter().rect_filled(r.rect, egui::CornerRadius::same(8), p.bg_card);
+                if let Some(t) = tex {
+                    egui::Image::from_texture((t.id(), Vec2::new(card_w, cover_h)))
+                        .fit_to_exact_size(Vec2::new(card_w, cover_h))
+                        .corner_radius(egui::CornerRadius::same(8))
+                        .paint_at(cui, r.rect);
+                } else {
+                    cui.painter().rect_stroke(
+                        r.rect,
+                        egui::CornerRadius::same(8),
+                        egui::Stroke::new(1.0, p.border),
+                        egui::StrokeKind::Inside,
                     );
                 }
-            });
-            ui.add_space(22.0);
+                if r.clicked() {
+                    let last_id = str_of(&item["lastReadChapterId"]);
+                    action = Action::Nav(Nav::Reader(id.clone(), last_id));
+                }
+                cui.add_space(8.0);
+                cui.add(Label::new(RichText::new(&title).size(14.0).color(p.text_primary)).truncate());
+                cui.add(Label::new(RichText::new(&author).size(12.0).color(p.text_secondary)).truncate());
+                if !last.is_empty() {
+                    cui.add(Label::new(RichText::new(&last).size(11.0).color(p.text_secondary)).truncate());
+                }
+                if progress >= 1.0 {
+                    cui.add(Label::new(
+                        RichText::new(format!("已读 {:.0}%", progress)).size(11.0).color(p.text_secondary),
+                    ));
+                }
+                cui.horizontal(|ui| {
+                    if ui.add_sized([60.0, 28.0], egui::Button::new("详情")).clicked() {
+                        action = Action::Nav(Nav::Book(id.clone()));
+                    }
+                    if ui.add_sized([60.0, 28.0], egui::Button::new("续读")).clicked() {
+                        let last_id = str_of(&item["lastReadChapterId"]);
+                        action = Action::Nav(Nav::Reader(id.clone(), last_id));
+                    }
+                });
+            }
+            ui.allocate_space(Vec2::new(avail, row_h + 22.0));
         }
         if let Action::None = action {
             crate::gui::pages::action_from_login(c.login_open)
@@ -494,39 +491,38 @@ impl SearchPage {
             let card_w = (avail - 20.0 * (cols - 1) as f32) / cols as f32;
             let cover_h = card_w * 4.0 / 3.0;
             let covers: &mut CoverCache = &mut *c.covers;
+            let row_h = cover_h + 40.0;
             for row in self.dramas.chunks(cols) {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 20.0;
-                    for d in row {
-                        let sid = first_id(d, &["id", "series_id"]);
-                        let vid = first_id(d, &["firstVideoId", "vid", "video_id"]);
-                        let title = str_of(&d["title"]);
-                        let cover = str_of(&d["cover"]);
-                        let tex = covers.get(ui.ctx(), &cover);
-                        ui.allocate_ui_with_layout(
-                            Vec2::new(card_w, 0.0),
-                            egui::Layout::top_down(egui::Align::Min),
-                            |ui| {
-                                ui.set_width(card_w);
-                                let r = ui.allocate_response(Vec2::new(card_w, cover_h), egui::Sense::click());
-                                ui.painter().rect_filled(r.rect, egui::CornerRadius::same(8), p.bg_card);
-                                if let Some(t) = tex {
-                                    egui::Image::from_texture((t.id(), Vec2::new(card_w, cover_h)))
-                                        .fit_to_exact_size(Vec2::new(card_w, cover_h))
-                                        .corner_radius(egui::CornerRadius::same(8))
-                                        .paint_at(ui, r.rect);
-                                }
-                                if r.clicked() {
-                                    action = Action::Nav(Nav::Drama(sid.clone(), vid.clone()));
-                                }
-                                ui.add_space(8.0);
-                                ui.set_width(card_w);
-                                ui.add(Label::new(RichText::new(&title).size(14.0).color(p.text_primary)).truncate());
-                            },
-                        );
+                let base = ui.cursor().min;
+                for (i, d) in row.iter().enumerate() {
+                    let cell = egui::Rect::from_min_size(
+                        egui::pos2(base.x + i as f32 * (card_w + 20.0), base.y),
+                        Vec2::new(card_w, row_h),
+                    );
+                    let mut cui = ui.new_child(
+                        egui::UiBuilder::new().max_rect(cell).layout(egui::Layout::top_down(egui::Align::Min)),
+                    );
+                    cui.set_width(card_w);
+                    let sid = first_id(d, &["id", "series_id"]);
+                    let vid = first_id(d, &["firstVideoId", "vid", "video_id"]);
+                    let title = str_of(&d["title"]);
+                    let cover = str_of(&d["cover"]);
+                    let tex = covers.get(cui.ctx(), &cover);
+                    let r = cui.allocate_response(Vec2::new(card_w, cover_h), egui::Sense::click());
+                    cui.painter().rect_filled(r.rect, egui::CornerRadius::same(8), p.bg_card);
+                    if let Some(t) = tex {
+                        egui::Image::from_texture((t.id(), Vec2::new(card_w, cover_h)))
+                            .fit_to_exact_size(Vec2::new(card_w, cover_h))
+                            .corner_radius(egui::CornerRadius::same(8))
+                            .paint_at(cui, r.rect);
                     }
-                });
-                ui.add_space(22.0);
+                    if r.clicked() {
+                        action = Action::Nav(Nav::Drama(sid.clone(), vid.clone()));
+                    }
+                    cui.add_space(8.0);
+                    cui.add(Label::new(RichText::new(&title).size(14.0).color(p.text_primary)).truncate());
+                }
+                ui.allocate_space(Vec2::new(avail, row_h + 22.0));
             }
             if self.has_more && !self.loading {
                 ui.add_space(14.0);
