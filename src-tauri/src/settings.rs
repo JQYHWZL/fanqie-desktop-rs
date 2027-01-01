@@ -30,6 +30,7 @@ pub fn defaults(data: &PathBuf) -> Value {
         "downloadRememberDir": false,
         "offlineOnly": false,
         "bookSearchMaxChapters": 500,
+        "scrollSpeed": 1.0,
         "readingMode": "scroll",
         "lineHeight": "standard",
         "paraSpacing": "standard",
@@ -112,6 +113,10 @@ pub fn get_i64(key: &str, fallback: i64) -> i64 {
 
 pub fn get_bool(key: &str, fallback: bool) -> bool {
     read()[key].as_bool().unwrap_or(fallback)
+}
+
+pub fn get_f32(key: &str, fallback: f32) -> f32 {
+    read()[key].as_f64().map(|v| v as f32).unwrap_or(fallback)
 }
 
 pub fn download_dir() -> PathBuf {

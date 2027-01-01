@@ -401,37 +401,50 @@ impl eframe::App for App {
                 content.add_space(8.0);
             }
 
-            // 所有页面统一支持垂直滚动（阅读器页自身还有正文滚动区）
-            let scroll = egui::ScrollArea::vertical()
-                .auto_shrink([false; 2])
-                .show(&mut content, |ui| {
-                    ui.set_width(content_rect.width());
-                    let mut c = pages::Ctx {
-                        ui,
-                        covers: &mut self.covers,
-                        dark: self.dark,
-                        login_open: &mut self.login_open,
-                        media: None,
-                    };
-                    match &self.nav {
-                        Nav::Home => self.home.show(&mut c),
-                        Nav::Shelf => self.shelf.show(&mut c),
-                        Nav::Search => self.search.show(&mut c),
-                        Nav::DramaHome | Nav::Drama(_, _) => {
-                            c.media = Some(&mut self.media);
-                            self.drama.show(&mut c)
+            // 阅读器自己管理滚动，避免外层与正文双层滚动互相抢滚轮；其余页面统一外层滚动
+            let mut at_bottom = false;
+            let action = if matches!(self.nav, Nav::Reader(_, _)) {
+                content.set_width(content_rect.width());
+                let mut c = pages::Ctx {
+                    ui: &mut content,
+                    covers: &mut self.covers,
+                    dark: self.dark,
+                    login_open: &mut self.login_open,
+                    media: None,
+                };
+                self.reader.show(&mut c)
+            } else {
+                let scroll = common::vscroll("main-page")
+                    .show(&mut content, |ui| {
+                        ui.set_width(content_rect.width());
+                        let mut c = pages::Ctx {
+                            ui,
+                            covers: &mut self.covers,
+                            dark: self.dark,
+                            login_open: &mut self.login_open,
+                            media: None,
+                        };
+                        match &self.nav {
+                            Nav::Home => self.home.show(&mut c),
+                            Nav::Shelf => self.shelf.show(&mut c),
+                            Nav::Search => self.search.show(&mut c),
+                            Nav::DramaHome | Nav::Drama(_, _) => {
+                                c.media = Some(&mut self.media);
+                                self.drama.show(&mut c)
+                            }
+                            Nav::Book(_) => self.book.show(&mut c),
+                            Nav::Offline => self.offline.show(&mut c),
+                            Nav::Downloads => self.downloads.show(&mut c),
+                            Nav::Agent => self.agent.show(&mut c),
+                            Nav::Settings => self.settings.show(&mut c),
+                            Nav::Reader(_, _) => unreachable!(),
                         }
-                        Nav::Book(_) => self.book.show(&mut c),
-                        Nav::Reader(_, _) => self.reader.show(&mut c),
-                        Nav::Offline => self.offline.show(&mut c),
-                        Nav::Downloads => self.downloads.show(&mut c),
-                        Nav::Agent => self.agent.show(&mut c),
-                        Nav::Settings => self.settings.show(&mut c),
-                    }
-                });
-            let at_bottom = scroll.state.offset.y + scroll.inner_rect.height()
-                >= scroll.content_size.y - 60.0;
-            self.handle(scroll.inner);
+                    });
+                at_bottom = scroll.state.offset.y + scroll.inner_rect.height()
+                    >= scroll.content_size.y - 60.0;
+                scroll.inner
+            };
+            self.handle(action);
             // 滑到底部自动续载搜索结果 / 短剧榜单
             if at_bottom {
                 match self.nav {

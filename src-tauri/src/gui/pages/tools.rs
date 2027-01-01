@@ -182,7 +182,7 @@ impl AgentPage {
 
         let hist = crate::agent::history();
         let max_h = (ui.available_height() - 96.0).max(160.0);
-        egui::ScrollArea::vertical().max_height(max_h).auto_shrink([false; 2]).show(ui, |ui| {
+        crate::gui::common::vscroll("agent-hist").max_height(max_h).show(ui, |ui| {
             ui.set_width(ui.available_width());
             if hist.as_array().map_or(true, |a| a.is_empty()) {
                 ui.group(|ui| {
@@ -334,7 +334,7 @@ fn render_cards(
                     if !subtitle.is_empty() {
                         ui.label(RichText::new(&subtitle).size(11.0).color(p.text_secondary));
                     }
-                    egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                    crate::gui::common::vscroll("agent-hits").max_height(260.0).show(ui, |ui| {
                         for hit in card["items"].as_array().into_iter().flatten() {
                             ui.label(RichText::new(format!("第 {} 章 · {}", str_of(&hit["chapterIndex"]), str_of(&hit["chapterTitle"])))
                                 .size(12.0).strong().color(p.text_primary));
@@ -497,6 +497,14 @@ impl SettingsPage {
                     self.draft["bookSearchMaxChapters"] = json!(max_ch);
                 }
                 ui.label(format!("{max_ch} 章"));
+            });
+            let mut speed = self.draft["scrollSpeed"].as_f64().unwrap_or(1.0) as f32;
+            ui.horizontal(|ui| {
+                ui.label("滚轮滚动速度");
+                if ui.add(Slider::new(&mut speed, 0.4..=3.0).step_by(0.1)).changed() {
+                    self.draft["scrollSpeed"] = json!(speed);
+                }
+                ui.label(format!("{:.1}×", speed));
             });
         });
         ui.add_space(14.0);

@@ -303,3 +303,12 @@ pub fn book_grid(
         ui.allocate_space(Vec2::new(avail, cover_h + 114.0));
     }
 }
+
+/// 统一滚动容器：应用「滚动速度」设置，滚轮与触控板倍率一致生效
+pub fn vscroll(id_salt: impl std::hash::Hash) -> egui::ScrollArea {
+    let speed = crate::settings::get_f32("scrollSpeed", 1.0).clamp(0.3, 4.0);
+    egui::ScrollArea::vertical()
+        .id_salt(id_salt)
+        .wheel_scroll_multiplier(Vec2::new(1.0, speed))
+        .auto_shrink([false; 2])
+}

@@ -4,7 +4,7 @@ use egui::{Align, CornerRadius, Label, Layout, Rect, RichText, Sense, Slider, Ui
 use serde_json::{json, Value};
 
 use crate::gui::common::{
-    ghost_button, login_gate, muted, page_title, primary_button, section_title, underline_tabs,
+    self, ghost_button, login_gate, muted, page_title, primary_button, section_title, underline_tabs,
     AsyncVal, CoverCache,
 };
 use crate::gui::pages::{books_of, first_id, fmt_count, Action, Ctx};
@@ -160,7 +160,7 @@ impl BookPage {
                     items.iter().map(|x| str_of(&x["id"])).collect(),
                 );
                 let count = if self.show_all { items.len() } else { items.len().min(100) };
-                egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                crate::gui::common::vscroll("book-toc").max_height(360.0).show(ui, |ui| {
                     for ch in &items[..count] {
                         let name = str_of(&ch["title"]);
                         let cid = str_of(&ch["id"]);
@@ -443,6 +443,10 @@ impl ReaderPage {
         ui.separator();
         ui.add_space(6.0);
 
+        // 顶部展开面板（Aa / 目录 / 书签 / 书内搜索）统一可滚动且限高，绝不挤走正文
+        let panel_max_h = (ui.available_height() * 0.45).max(160.0);
+        common::vscroll("reader-panels").max_height(panel_max_h).show(ui, |ui| {
+        ui.set_width(ui.available_width());
         // Aa 排版设置面板（照原版上下分组）
         if self.settings_open {
             ui.group(|ui| {
@@ -498,6 +502,17 @@ impl ReaderPage {
                     }
                 });
                 ui.add_space(6.0);
+                let mut speed = crate::settings::get_f32("scrollSpeed", 1.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("滚动速度 ");
+                    for (v, label) in [(0.6, "慢"), (1.0, "标准"), (1.6, "快"), (2.4, "很快")] {
+                        if ui.selectable_label((speed - v).abs() < 0.05, label).clicked() {
+                            speed = v;
+                            settings_changed["scrollSpeed"] = json!(v);
+                        }
+                    }
+                });
+                ui.add_space(6.0);
                 ui.horizontal_wrapped(|ui| {
                     ui.label("主题 ");
                     for (k, label) in [
@@ -519,7 +534,7 @@ impl ReaderPage {
 
         // 目录抽屉
         if self.toc_open {
-            egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+            {
                 let cache = self.chapter_cache.clone();
                 for (idx, (id, title)) in cache.iter().enumerate() {
                     let label = if title.is_empty() { format!("第 {} 章", idx + 1) } else { title.clone() };
@@ -532,7 +547,7 @@ impl ReaderPage {
                         self.toc_open = false;
                     }
                 }
-            });
+            }
             ui.separator();
         }
 
@@ -599,7 +614,7 @@ impl ReaderPage {
                 }
                 if !st.hits.is_empty() {
                     ui.add_space(6.0);
-                    egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                    {
                         for hit in &st.hits {
                             ui.label(RichText::new(format!("第 {} 章 · {}", hit.index, hit.chapter_title))
                                 .size(13.0).strong().color(rp.text));
@@ -612,11 +627,13 @@ impl ReaderPage {
                             }
                             ui.separator();
                         }
-                    });
+                    }
                 }
             });
             ui.add_space(8.0);
         }
+        });
+        ui.add_space(4.0);
 
         // 加载目录
         let ch_res = self.load_chapters();
@@ -645,6 +662,15 @@ impl ReaderPage {
 
         let content_rect = ui.available_rect_before_wrap();
         ui.painter().rect_filled(content_rect, 0, rp.bg);
+        let speed = crate::settings::get_f32("scrollSpeed", 1.0).clamp(0.3, 4.0);
+        let page_step = (content_rect.height() * 0.85).max(200.0) / speed;
+        let key_down = ui.input(|i| i.key_pressed(egui::Key::PageDown) || i.key_pressed(egui::Key::Space));
+        let key_up = ui.input(|i| i.key_pressed(egui::Key::PageUp));
+        if key_down {
+            ui.input_mut(|i| i.smooth_scroll_delta.y -= page_step);
+        } else if key_up {
+            ui.input_mut(|i| i.smooth_scroll_delta.y += page_step);
+        }
         let max_w = match page_width.as_str() {
             "narrow" => 520.0,
             "medium" => 680.0,
@@ -698,9 +724,7 @@ impl ReaderPage {
         if page_mode == "paged" {
             // 翻页模式：单章显示
             let ct_res = self.load_content();
-            let out = egui::ScrollArea::vertical()
-                .id_salt(("reader-paged", self.chapter_id.clone()))
-                .auto_shrink([false; 2])
+            let out = common::vscroll(("reader-paged", self.chapter_id.clone()))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width().min(max_w));
                     match ct_res {
@@ -748,9 +772,7 @@ impl ReaderPage {
                 }
             }
             let continuous = self.continuous.clone();
-            let out = egui::ScrollArea::vertical()
-                .id_salt(("reader-cont", self.continuous_start, self.book_id.clone()))
-                .auto_shrink([false; 2])
+            let out = common::vscroll(("reader-cont", self.continuous_start, self.book_id.clone()))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width().min(max_w));
                     ui.add_space(12.0);
@@ -1396,7 +1418,7 @@ impl DramaPage {
         if !episodes.is_empty() {
             ui.add_space(14.0);
             section_title(ui, &p, "选集");
-            egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+            crate::gui::common::vscroll("drama-hits").max_height(260.0).show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     for (i, e) in episodes.iter().enumerate() {
                         let vid = str_of(&e["videoId"]);
