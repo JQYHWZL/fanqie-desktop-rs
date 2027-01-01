@@ -1,0 +1,252 @@
+//! 界面共用组件：异步请求容器、封面缓存、书卡网格、按钮与登录门禁提示。
+
+use std::collections::{HashMap, HashSet};
+use std::future::Future;
+use std::sync::{mpsc, Arc, Mutex};
+
+use egui::{Align, Color32, Context, CornerRadius, Layout, Response, RichText, Ui, Vec2};
+use serde_json::Value;
+
+use crate::gui::theme::{palette, Palette};
+use crate::util::str_of;
+
+/// 把一次异步请求的结果安全地交给立即模式 UI（无阻塞、无 RefCell 借用冲突）
+pub struct AsyncVal<T> {
+    slot: Arc<Mutex<Option<Result<T, String>>>>,
+    busy: bool,
+}
+
+impl<T> Default for AsyncVal<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<T> AsyncVal<T> {
+    pub fn new() -> Self {
+        Self { slot: Arc::new(Mutex::new(None)), busy: false }
+    }
+
+    pub fn reset(&mut self) {
+        self.busy = false;
+        if let Ok(mut g) = self.slot.lock() {
+            *g = None;
+        }
+    }
+
+    pub fn take_if_ready(&mut self) -> Option<Result<T, String>> {
+        if let Ok(mut g) = self.slot.lock() {
+            if let Some(v) = g.take() {
+                self.busy = false;
+                return Some(v);
+            }
+        }
+        None
+    }
+}
+
+impl<T: Send + 'static> AsyncVal<T> {
+    pub fn poll<F, Fut>(&mut self, f: F) -> Option<Result<T, String>>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<T, String>> + Send + 'static,
+    {
+        if let Ok(mut g) = self.slot.lock() {
+            if let Some(v) = g.take() {
+                self.busy = false;
+                return Some(v);
+            }
+        }
+        if !self.busy {
+            self.busy = true;
+            let slot = self.slot.clone();
+            crate::spawn_bg(async move {
+                let r = f().await;
+                if let Ok(mut g) = slot.lock() {
+                    *g = Some(r);
+                }
+            });
+        }
+        None
+    }
+}
+
+/// 远程封面异步解码与缓存
+pub struct CoverCache {
+    textures: HashMap<String, egui::TextureHandle>,
+    pending: HashSet<String>,
+    tx: mpsc::Sender<(String, Vec<u8>)>,
+    rx: mpsc::Receiver<(String, Vec<u8>)>,
+}
+
+impl Default for CoverCache {
+    fn default() -> Self {
+        let (tx, rx) = mpsc::channel();
+        Self { textures: HashMap::new(), pending: HashSet::new(), tx, rx }
+    }
+}
+
+impl CoverCache {
+    pub fn get(&mut self, ctx: &Context, url: &str) -> Option<egui::TextureHandle> {
+        if url.is_empty() {
+            return None;
+        }
+        if let Some(t) = self.textures.get(url) {
+            return Some(t.clone());
+        }
+        if !self.pending.contains(url) {
+            self.pending.insert(url.to_string());
+            let u = url.to_string();
+            let tx = self.tx.clone();
+            crate::spawn_bg(async move {
+                let bytes = reqwest::get(&u)
+                    .await
+                    .and_then(|r| r.bytes())
+                    .await
+                    .map(|b| b.to_vec())
+                    .unwrap_or_default();
+                let _ = tx.send((u, bytes));
+            });
+        }
+        while let Ok((u, bytes)) = self.rx.try_recv() {
+            self.pending.remove(&u);
+            if !bytes.is_empty() {
+                if let Ok(img) = image::load_from_memory(&bytes) {
+                    let img = img.to_rgba8();
+                    let color = egui::ColorImage::from_rgba_unmultiplied(
+                        [img.width() as usize, img.height() as usize],
+                        img.as_raw(),
+                    );
+                    let tex = ctx.load_texture(&u, color, egui::TextureOptions::LINEAR);
+                    self.textures.insert(u, tex);
+                }
+            }
+        }
+        None
+    }
+}
+
+pub fn primary_button(ui: &mut Ui, p: &Palette, label: &str) -> Response {
+    ui.add(
+        egui::Button::new(RichText::new(label).color(p.on_accent).size(14.0))
+            .fill(p.accent)
+            .stroke(egui::Stroke::NONE)
+            .corner_radius(CornerRadius::same(8)),
+    )
+}
+
+pub fn ghost_button(ui: &mut Ui, p: &Palette, label: &str) -> Response {
+    ui.add(
+        egui::Button::new(RichText::new(label).color(p.text_primary).size(13.0))
+            .fill(p.bg_secondary)
+            .stroke(egui::Stroke::new(1.0, p.border))
+            .corner_radius(CornerRadius::same(8)),
+    )
+}
+
+pub fn section_title(ui: &mut Ui, p: &Palette, title: &str) {
+    ui.label(RichText::new(title).size(16.0).color(p.text_secondary));
+    ui.add_space(10.0);
+}
+
+pub fn page_title(ui: &mut Ui, p: &Palette, title: &str) {
+    ui.label(RichText::new(title).size(20.0).strong().color(p.text_primary));
+    ui.add_space(14.0);
+}
+
+pub fn muted(ui: &mut Ui, p: &Palette, text: &str) {
+    ui.label(RichText::new(text).size(12.0).color(p.text_secondary));
+}
+
+/// 登录门禁提示（对应原版「新上架 / 发现好书」需要登录的场景）
+pub fn login_gate(ui: &mut Ui, p: &Palette, feature: &str, reason: &str, on_login: &mut bool) {
+    ui.group(|ui| {
+        ui.set_width(ui.available_width() - 4.0);
+        ui.vertical_centered(|ui| {
+            ui.add_space(36.0);
+            ui.label(RichText::new(format!("「{feature}」需要登录番茄账号")).size(18.0).strong());
+            ui.add_space(10.0);
+            ui.label(RichText::new(reason).size(13.0).color(p.text_secondary));
+            ui.add_space(18.0);
+            if primary_button(ui, p, "登录番茄账号").clicked() {
+                *on_login = true;
+            }
+            ui.add_space(36.0);
+        });
+    });
+}
+
+/// 与原版一致的 3:4 书卡网格
+pub fn book_grid(
+    ui: &mut Ui,
+    ctx: &Context,
+    books: &[Value],
+    covers: &mut CoverCache,
+    dark: bool,
+    on_open: &mut Option<String>,
+    on_download: &mut Option<String>,
+) {
+    let p = palette(dark);
+    let avail = ui.available_width();
+    let cols = ((avail + 20.0) / 180.0).floor().max(1.0) as usize;
+    let card_w = (avail - 20.0 * (cols - 1) as f32) / cols as f32;
+    let cover_h = card_w * 4.0 / 3.0;
+
+    let mut grid = egui::Grid::new("book-grid")
+        .num_columns(cols)
+        .spacing(Vec2::new(20.0, 22.0))
+        .start(true);
+
+    for b in books.iter() {
+        let id = str_of(&b["id"]);
+        let title = str_of(&b["title"]);
+        let author = str_of(&b["author"]);
+        let cover = str_of(&b["cover"]);
+        grid.show(ui, |ui| {
+            ui.allocate_ui_with_layout(
+                Vec2::new(card_w, 0.0),
+                Layout::top_down(Align::Min),
+                |ui| {
+                    let tex = covers.get(ctx, &cover);
+                    let cover_rect = ui.allocate_response(Vec2::new(card_w, cover_h), egui::Sense::click());
+                    let painter = ui.painter();
+                    painter.rect_filled(cover_rect.rect, CornerRadius::same(8), p.bg_card);
+                    if let Some(t) = tex {
+                        egui::Image::from_texture((t.id(), Vec2::new(card_w, cover_h)))
+                            .fit_to_exact_size(Vec2::new(card_w, cover_h))
+                            .corner_radius(CornerRadius::same(8))
+                            .paint_at(ui, cover_rect.rect);
+                    } else {
+                        painter.text(
+                            cover_rect.rect.center(),
+                            Align::Center,
+                            "番",
+                            egui::FontId::proportional(28.0),
+                            p.text_secondary,
+                        );
+                    }
+                    if cover_rect.clicked() && !id.is_empty() {
+                        *on_open = Some(id.clone());
+                    }
+                    ui.add_space(8.0);
+                    ui.set_width(card_w);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(&title).size(14.0).color(p.text_primary),
+                        )
+                        .truncate(),
+                    );
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(&author).size(12.0).color(p.text_secondary),
+                        )
+                        .truncate(),
+                    );
+                    if cover_rect.hovered() && !id.is_empty() && ui.small_button("下载").clicked() {
+                        *on_download = Some(id.clone());
+                    }
+                },
+            );
+        });
+    }
+}

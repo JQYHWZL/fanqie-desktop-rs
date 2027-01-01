@@ -1,14 +1,11 @@
-//! 短剧本地播放代理。
+//! 短剧本地解密代理。
 //!
-//! 原版用 WebView 自定义协议 `drama://` 给 <video> 喂解密后的 MP4，
-//! Windows WebView2 对该协议的 Range / CORS 支持不稳定，表现就是弹幕在跑、画面永远不出来。
-//! 这里改为在 127.0.0.1 的随机端口起一个标准 HTTP/1.1 服务：
-//! <video> 拿到 `http://127.0.0.1:<port>/<videoId>/<definition>`，
-//! 通过 Range 请求分段取流，Rust 侧复用 hongguo::serve 完成 CENC 密钥解密与分片输出。
+//! 在 127.0.0.1 的随机端口起一个极简 HTTP/1.1 服务，按 Range 请求分段回源并完成
+//! CENC 解密，输出标准 MP4 字节流。Windows 原生 Media Foundation 播放器直接读取
+//! `http://127.0.0.1:<port>/<videoId>/<definition>`，全程不经过 WebView2。
 
 use std::sync::OnceLock;
 
-use tauri::http::Request;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -24,19 +21,20 @@ pub fn base_url() -> String {
 
 /// 启动本地代理（仅监听回环地址），返回端口号
 pub fn start() -> Result<u16, String> {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| format!("绑定短剧播放代理失败：{e}"))?;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")
+        .map_err(|e| format!("绑定短剧播放代理失败：{e}"))?;
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let _ = PORT.set(port);
     let listener = TcpListener::from_std(listener).map_err(|e| e.to_string())?;
 
-    tauri::async_runtime::spawn(async move {
+    crate::spawn_bg(async move {
         loop {
             let Ok((socket, _)) = listener.accept().await else {
                 tokio::time::sleep(std::time::Duration::from_millis(50)).await;
                 continue;
             };
-            tauri::async_runtime::spawn(async move {
+            crate::spawn_bg(async move {
                 let _ = handle(socket).await;
             });
         }
@@ -70,32 +68,21 @@ async fn handle(mut socket: TcpStream) -> Result<(), String> {
         .find_map(|l| {
             let (k, v) = l.split_once(':')?;
             k.eq_ignore_ascii_case("range").then(|| v.trim().to_string())
-        })
-        .unwrap_or_default();
+        });
 
-    let mut builder = Request::builder().method(method.as_str()).uri(path.as_str());
-    if !range.is_empty() {
-        builder = builder.header("range", range);
-    }
-    let req = builder.body(Vec::new()).map_err(|e| e.to_string())?;
-    let res = crate::hongguo::serve(req).await;
+    let res = crate::hongguo::serve(crate::hongguo::ProxyRequest { method, path, range }).await;
 
-    let status = res.status();
-    let reason = status.canonical_reason().unwrap_or("OK");
-    let mut out = format!("HTTP/1.1 {} {}\r\n", status.as_u16(), reason);
-    for (k, v) in res.headers() {
-        if let Ok(val) = v.to_str() {
-            out.push_str(&format!("{}: {}\r\n", k.as_str(), val));
-        }
-    }
-    if !out.to_lowercase().contains("access-control-allow-origin") {
-        out.push_str("Access-Control-Allow-Origin: *\r\n");
+    let mut out = format!(
+        "HTTP/1.1 {} {}\r\n",
+        res.status,
+        crate::hongguo::status_reason(res.status)
+    );
+    for (k, v) in &res.headers {
+        out.push_str(&format!("{k}: {v}\r\n"));
     }
     out.push_str("Connection: close\r\n\r\n");
     socket.write_all(out.as_bytes()).await.map_err(|e| e.to_string())?;
-    if method != "HEAD" {
-        socket.write_all(res.body()).await.map_err(|e| e.to_string())?;
-    }
+    socket.write_all(&res.body).await.map_err(|e| e.to_string())?;
     let _ = socket.shutdown().await;
     Ok(())
 }

@@ -1,21 +1,23 @@
 [package]
 name = "fanqie-desktop"
-version = "2.0.0"
-description = "番茄小说桌面客户端（Rust 重写替代版）"
+version = "2.1.0"
+description = "番茄小说桌面客户端（纯 Rust 原生重写替代版，无浏览器内核）"
 edition = "2021"
 
 [lib]
 name = "fanqie_desktop_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+crate-type = ["rlib"]
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+winres = "0.1"
 
 [dependencies]
-tauri = { version = "2", features = ["macos-private-api"] }
-tauri-plugin-global-shortcut = "2"
-tauri-plugin-opener = "2"
-tauri-plugin-dialog = "2"
+# 纯 Rust 原生 GUI：无 WebView2 / 无 Chromium / 无 Node / 无 React
+eframe = { version = "0.32.3", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
+egui = "0.32.3"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
+open = "5"
+
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 tokio = { version = "1", features = ["sync", "time", "net", "io-util", "rt-multi-thread", "macros"] }
@@ -31,6 +33,15 @@ flate2 = "1"
 rand = "0.8"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
+# Windows 原生媒体引擎（IMFMediaEngine）：直接把短剧画面渲染到子窗口，音频由系统播放
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_System_Com",
+  "Win32_Media_MediaFoundation",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
 # macOS 使用钥匙串中受信任的根证书，兼容由企业 CA 签发的 HTTPS 证书。
 [target.'cfg(target_os = "macos")'.dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "http2", "gzip", "brotli"] }
@@ -45,6 +56,3 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
-
-[dev-dependencies]
-tauri = { version = "2", features = ["test"] }

@@ -213,7 +213,7 @@ pub async fn get_chapter(api: Arc<AppApi>, item_id: &str, background: bool) -> R
         Err(rx) => return wait(rx).await,
     };
 
-    tauri::async_runtime::spawn(async move {
+    crate::spawn_bg(async move {
         let lane = if background { background_lane(&api).await } else { reader_lane().await };
         // 当前章单独先取、取到就返回：一次连后面几章一起请求，服务端耗时随章数明显增长
         // （实测同一本书 1 章 1~7s，5 章 6~24s），用户会白等预取的那几章

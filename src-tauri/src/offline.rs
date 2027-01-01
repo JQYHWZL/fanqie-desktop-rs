@@ -244,7 +244,7 @@ async fn start_with(api: Arc<AppApi>, book_id: &str, limit: usize) -> R<Value> {
         return Ok(Value::Null);
     }
     let out = view(&m);
-    tauri::async_runtime::spawn(run(api, m, ids, flag));
+    crate::spawn_bg(run(api, m, ids, flag));
     Ok(out)
 }
 
@@ -358,7 +358,7 @@ mod live {
                 std::fs::copy(dev, dir.join("data/device.json")).unwrap();
             }
         }
-        tauri::async_runtime::block_on(async {
+        crate::runtime_block_on(async {
             let api = Arc::new(AppApi::new());
             let r = api.search_books("三体").await.expect("搜索");
             let book_id = str_of(&r["books"][0]["id"]);

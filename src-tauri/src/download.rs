@@ -182,7 +182,7 @@ pub async fn start(
         guard.get_or_insert_with(HashMap::new).insert(id.clone(), task.clone());
     }
     let cancel = task.lock().unwrap().cancel.clone();
-    tauri::async_runtime::spawn(async move {
+    crate::spawn_bg(async move {
         let result = run_task(api, task.clone(), selected, title.clone(), author.clone(), ext, from).await;
         let mut t = task.lock().unwrap();
         match result {

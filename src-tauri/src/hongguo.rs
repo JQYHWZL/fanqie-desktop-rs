@@ -966,59 +966,88 @@ fn parse_range(header: &str, total: u64) -> Option<(u64, u64)> {
     (start <= end).then(|| (start, end.min(start + CHUNK - 1)))
 }
 
-type HttpResponse = tauri::http::Response<Vec<u8>>;
-
-/// drama:// 协议入口：路径是 /<分集 id>/<清晰度>
-pub async fn serve(req: tauri::http::Request<Vec<u8>>) -> HttpResponse {
-    respond(&req).await.unwrap_or_else(|e| {
-        crate::applog!("短剧播放源出错 {}：{e}", req.uri().path());
-        tauri::http::Response::builder()
-            .status(502)
-            .header("Content-Type", "text/plain; charset=utf-8")
-            .body(e.into_bytes())
-            .unwrap()
-    })
+/// 本地播放代理的请求/响应（不依赖任何 Web 框架）
+pub struct ProxyRequest {
+    pub method: String,
+    pub path: String,
+    pub range: Option<String>,
 }
 
-async fn respond(req: &tauri::http::Request<Vec<u8>>) -> R<HttpResponse> {
-    let (video_id, definition) = req.uri().path().trim_matches('/').split_once('/').ok_or("播放地址无效")?;
-    let range = req.headers().get("range").and_then(|v| v.to_str().ok()).map(str::to_string);
-    let head_only = req.method() == tauri::http::Method::HEAD;
+pub struct ProxyResponse {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+impl ProxyResponse {
+    fn new(status: u16, headers: Vec<(String, String)>, body: Vec<u8>) -> Self {
+        Self { status, headers, body }
+    }
+}
+
+fn reason(status: u16) -> &'static str {
+    match status {
+        200 => "OK",
+        206 => "Partial Content",
+        416 => "Range Not Satisfiable",
+        502 => "Bad Gateway",
+        _ => "OK",
+    }
+}
+
+/// 短剧解密入口：路径是 /<分集 id>/<清晰度>
+pub async fn serve(req: ProxyRequest) -> ProxyResponse {
+    match respond(&req).await {
+        Ok(r) => r,
+        Err(e) => {
+            crate::applog!("短剧播放源出错 {}：{e}", req.path);
+            ProxyResponse::new(
+                502,
+                vec![("Content-Type".into(), "text/plain; charset=utf-8".into())],
+                e.into_bytes(),
+            )
+        }
+    }
+}
+
+async fn respond(req: &ProxyRequest) -> R<ProxyResponse> {
+    let (video_id, definition) = req.path.trim_matches('/').split_once('/').ok_or("播放地址无效")?;
+    let range = req.range.clone();
+    let head_only = req.method.eq_ignore_ascii_case("HEAD");
     for retry in [false, true] {
         let m = media(video_id, definition).await?;
         let (start, end) = match &range {
             Some(h) => match parse_range(h, m.len) {
                 Some(r) => r,
                 None => {
-                    return Ok(tauri::http::Response::builder()
-                        .status(416)
-                        .header("Content-Range", format!("bytes */{}", m.len))
-                        .body(vec![])
-                        .unwrap())
+                    return Ok(ProxyResponse::new(
+                        416,
+                        vec![("Content-Range".into(), format!("bytes */{}", m.len))],
+                        vec![],
+                    ))
                 }
             },
             None => (0, m.len.saturating_sub(1)),
         };
-        let builder = tauri::http::Response::builder()
-            .header("Content-Type", "video/mp4")
-            .header("Accept-Ranges", "bytes")
-            // 页面与 drama:// 不同源；带上它，<video crossorigin> 画到 canvas 后才能读像素（氛围光取亮度）
-            .header("Access-Control-Allow-Origin", "*")
-            .header("Content-Length", (end + 1 - start).to_string());
-        let builder = if range.is_some() {
-            builder.status(206).header("Content-Range", format!("bytes {start}-{end}/{}", m.len))
-        } else {
-            builder.status(200)
-        };
+        let status = if range.is_some() { 206 } else { 200 };
+        let mut headers = vec![
+            ("Content-Type".into(), "video/mp4".into()),
+            ("Accept-Ranges".into(), "bytes".into()),
+            ("Access-Control-Allow-Origin".into(), "*".into()),
+            ("Content-Length".into(), (end + 1 - start).to_string()),
+        ];
+        if range.is_some() {
+            headers.push(("Content-Range".into(), format!("bytes {start}-{end}/{}", m.len)));
+        }
         if head_only {
-            return Ok(builder.body(vec![]).unwrap());
+            return Ok(ProxyResponse::new(status, headers, vec![]));
         }
         match fetch_range(&m.url, start, end).await {
             Ok((mut buf, _)) => {
                 if let Some(c) = &m.cipher {
                     m.plan.apply(c, start, &mut buf);
                 }
-                return Ok(builder.body(buf).unwrap());
+                return Ok(ProxyResponse::new(status, headers, buf));
             }
             // 地址过期或节点失效：丢掉缓存，重新取一次播放信息再试
             Err(e) if !retry => crate::applog!("短剧回源失败，换新地址重试：{e}"),
@@ -1027,6 +1056,10 @@ async fn respond(req: &tauri::http::Request<Vec<u8>>) -> R<HttpResponse> {
         forget(video_id).await;
     }
     unreachable!()
+}
+
+pub fn status_reason(status: u16) -> &'static str {
+    reason(status)
 }
 
 #[cfg(test)]

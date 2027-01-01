@@ -1,0 +1,494 @@
+//! 本地下载、Agent、设置与扫码登录弹窗
+
+use base64::Engine as _;
+use egui::{CornerRadius, RichText, Vec2};
+use serde_json::{json, Value};
+
+use crate::gui::common::{ghost_button, login_gate, muted, page_title, primary_button, section_title, AsyncVal};
+use crate::gui::pages::{Action, Ctx};
+use crate::gui::theme::palette;
+use crate::util::str_of;
+
+pub fn quick_download(book_id: &str) -> Result<String, String> {
+    let fmt = crate::settings::get_str("downloadFormat");
+    let fmt = if fmt.is_empty() { "txt" } else { fmt };
+    crate::runtime_block_on(crate::download::start(
+        crate::api(),
+        book_id,
+        &fmt,
+        "",
+        0,
+        0,
+    ))
+}
+
+pub struct DownloadsPage {
+    pub book_id: String,
+    format: String,
+    from: String,
+    to: String,
+    start: AsyncVal<Value>,
+}
+
+impl Default for DownloadsPage {
+    fn default() -> Self {
+        Self {
+            book_id: String::new(),
+            format: "txt".into(),
+            from: String::new(),
+            to: String::new(),
+            start: AsyncVal::new(),
+        }
+    }
+}
+
+impl DownloadsPage {
+    pub fn prefill(&mut self, id: &str) {
+        if !id.is_empty() {
+            self.book_id = id.to_string();
+        }
+    }
+
+    pub fn show(&mut self, c: &mut Ctx<'_>) -> Action {
+        let p = palette(c.dark);
+        let ui = &mut c.ui;
+        let mut action = Action::None;
+        page_title(ui, &p, "本地小说下载");
+        muted(ui, &p, "直接导出 TXT / Markdown / EPUB 到本机，支持章节区间与后台进度；网页试读残章不会写入文件。");
+        ui.add_space(14.0);
+
+        ui.group(|ui| {
+            ui.set_width(ui.available_width() - 4.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label("书号 / 书名");
+                ui.add_sized([160.0, 32.0], egui::TextEdit::singleline(&mut self.book_id).hint_text("例如 123456 或书名"));
+                ui.label("格式");
+                for f in ["txt", "md", "epub"] {
+                    if ui.selectable_label(self.format == f, f).clicked() { self.format = f.into(); }
+                }
+            });
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label("起始章");
+                ui.add_sized([70.0, 32.0], egui::TextEdit::singleline(&mut self.from).hint_text("0"));
+                ui.label("结束章");
+                ui.add_sized([70.0, 32.0], egui::TextEdit::singleline(&mut self.to).hint_text("0=全部"));
+                if primary_button(ui, &p, "开始下载").clicked() {
+                    let book = self.book_id.clone();
+                    let fmt = self.format.clone();
+                    let from: i64 = self.from.parse().unwrap_or(0);
+                    let to: i64 = self.to.parse().unwrap_or(0);
+                    let api = crate::api();
+                    self.start.reset();
+                    self.start.poll(move || async move {
+                        let mut id = book.trim().to_string();
+                        if !id.is_empty() && !id.bytes().all(|b| b.is_ascii_digit()) {
+                            let found = crate::search::books(api.as_ref(), &id, 0).await;
+                            id = str_of(&found["books"][0]["id"]);
+                            if id.is_empty() {
+                                return Err(format!("没有找到「{book}」相关书籍，请填写书号或换关键词"));
+                            }
+                        }
+                        crate::download::start(api, &id, &fmt, "", from, to).await?;
+                        Ok(json!({ "ok": true }))
+                    });
+                }
+                if ghost_button(ui, &p, "打开下载目录").clicked() {
+                    let _ = open::that(crate::settings::download_dir());
+                }
+            });
+        });
+        ui.add_space(8.0);
+        if let Some(res) = self.start.take_if_ready() {
+            match res {
+                Ok(_) => action = Action::Toast("下载任务已创建".into()),
+                Err(e) => action = Action::Toast(format!("下载失败：{e}")),
+            }
+        }
+
+        section_title(ui, &p, "下载任务");
+        let list = crate::download::list();
+        let items = list.as_array().cloned().unwrap_or_default();
+        if items.is_empty() {
+            ui.label(RichText::new("暂无下载任务").color(p.text_secondary));
+            return action;
+        }
+        for t in items {
+            ui.group(|ui| {
+                ui.set_width(ui.available_width() - 4.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(str_of(&t["title"])).size(14.0).strong());
+                    ui.label(RichText::new(format!("[{}]", str_of(&t["format"]).to_uppercase()))
+                        .size(12.0).color(p.text_secondary));
+                    ui.label(RichText::new(str_of(&t["status"])).size(12.0).color(p.text_secondary));
+                });
+                let percent = t["percent"].as_i64().unwrap_or(0);
+                ui.add(egui::ProgressBar::new((percent as f32 / 100.0).clamp(0.0, 1.0))
+                    .desired_width(ui.available_width())
+                    .text(format!("{}% ({}/{})", percent, str_of(&t["done"]), str_of(&t["total"]))));
+                let msg = str_of(&t["message"]);
+                if !msg.is_empty() { muted(ui, &p, &msg); }
+                let file = str_of(&t["file"]);
+                if !file.is_empty() {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(&file).size(11.0).color(p.text_secondary).truncate());
+                        if ui.small_button("打开所在目录").clicked() {
+                            let dir = str_of(&t["dir"]);
+                            if !dir.is_empty() { let _ = open::that(dir); }
+                        }
+                    });
+                }
+                if matches!(str_of(&t["status"]).as_str(), "running" | "waiting")
+                    && ghost_button(ui, &p, "取消").clicked()
+                {
+                    crate::download::cancel(&str_of(&t["id"]));
+                }
+            });
+            ui.add_space(8.0);
+        }
+        action
+    }
+}
+
+pub struct AgentPage {
+    input: String,
+    pending: AsyncVal<Value>,
+    busy: bool,
+}
+
+impl Default for AgentPage {
+    fn default() -> Self {
+        Self { input: String::new(), pending: AsyncVal::new(), busy: false }
+    }
+}
+
+impl AgentPage {
+    pub fn show(&mut self, c: &mut Ctx<'_>) -> Action {
+        let p = palette(c.dark);
+        let ui = &mut c.ui;
+        let mut action = Action::None;
+        page_title(ui, &p, "Agent 助手");
+        let cfg = crate::settings::get();
+        let mode = if str_of(&cfg["agentApiKey"]).is_empty() { "本地意图模式（无需 API Key）" } else { "OpenAI 兼容工具调用模式" };
+        muted(ui, &p, mode);
+        ui.add_space(10.0);
+
+        if let Some(res) = self.pending.take_if_ready() {
+            self.busy = false;
+            if let Err(e) = res {
+                action = Action::Toast(format!("Agent 出错：{e}"));
+            }
+        }
+
+        let hist = crate::agent::history();
+        egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            for m in hist.as_array().into_iter().flatten() {
+                let role = str_of(&m["role"]);
+                let content = str_of(&m["content"]);
+                let mine = role == "user";
+                ui.horizontal(|ui| {
+                    if !mine {
+                        ui.label(RichText::new(&role).size(11.0).color(p.text_secondary));
+                    }
+                    ui.set_width(ui.available_width() - 60.0);
+                    ui.label(RichText::new(&content).size(13.0).color(if mine { p.accent } else { p.text_primary }));
+                });
+                ui.add_space(8.0);
+            }
+        });
+        ui.separator();
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            let w = ui.available_width() - 180.0;
+            ui.add_sized([w.max(120.0), 36.0], egui::TextEdit::singleline(&mut self.input)
+                .hint_text("例如：搜索三体、下载 12345、查看书架、找短剧…"));
+            if primary_button(ui, &p, if self.busy { "思考中…" } else { "发送" }).clicked()
+                && !self.busy && !self.input.trim().is_empty()
+            {
+                let msg = self.input.trim().to_string();
+                self.input.clear();
+                self.busy = true;
+                self.pending.reset();
+                let api = crate::api();
+                self.pending.poll(move || async move { crate::agent::chat(api, msg).await.map(|_| Value::Null) });
+            }
+            if ghost_button(ui, &p, "清空").clicked() {
+                crate::agent::clear();
+                self.busy = false;
+            }
+        });
+        action
+    }
+}
+
+pub struct SettingsPage {
+    draft: Value,
+    loaded: bool,
+    saved: bool,
+}
+
+impl Default for SettingsPage {
+    fn default() -> Self {
+        Self { draft: json!({}), loaded: false, saved: false }
+    }
+}
+
+impl SettingsPage {
+    pub fn reload(&mut self) {
+        self.draft = crate::settings::get();
+        self.loaded = true;
+        self.saved = false;
+    }
+
+    pub fn show(&mut self, c: &mut Ctx<'_>) -> Action {
+        let p = palette(c.dark);
+        let ui = &mut c.ui;
+        let mut action = Action::None;
+        page_title(ui, &p, "设置");
+        if !self.loaded { self.reload(); }
+
+        section_title(ui, &p, "应用数据");
+        ui.group(|ui| {
+            ui.set_width(ui.available_width() - 4.0);
+            muted(ui, &p, "数据目录（沿用旧版位置，启动时自动承接旧书架、设置与离线书）");
+            ui.label(RichText::new(str_of(&self.draft["dataDir"])).size(13.0).color(p.text_primary));
+            ui.add_space(8.0);
+            muted(ui, &p, "下载目录");
+            ui.label(RichText::new(str_of(&self.draft["downloadDir"])).size(13.0).color(p.text_primary));
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                if ghost_button(ui, &p, "打开数据目录").clicked() {
+                    let _ = open::that(str_of(&self.draft["dataDir"]));
+                }
+                if ghost_button(ui, &p, "打开下载目录").clicked() {
+                    let _ = open::that(crate::settings::download_dir());
+                }
+                if ghost_button(ui, &p, "打开日志目录").clicked() {
+                    let _ = open::that(crate::applog::dir());
+                }
+            });
+            let report = crate::settings::migration_report();
+            let sources = report["sources"].as_array().map(|a| a.len()).unwrap_or(0);
+            let merged = report["books_merged"].as_i64().unwrap_or(0);
+            if sources > 0 || merged > 0 {
+                muted(ui, &p, &format!("最近一次迁移：扫描 {sources} 个旧数据位置，合并 {merged} 本书（详见 data/migration-report.json）"));
+            }
+        });
+        ui.add_space(14.0);
+
+        section_title(ui, &p, "外观与搜索");
+        ui.group(|ui| {
+            ui.set_width(ui.available_width() - 4.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label("外观");
+                for (mode, label) in [("system", "跟随系统"), ("light", "浅色"), ("dark", "深色")] {
+                    if ui.selectable_label(str_of(&crate::store::get_appearance()) == mode, label).clicked() {
+                        let _ = crate::store::save_appearance(mode);
+                    }
+                }
+            });
+            ui.add_space(8.0);
+            let mut page_size = self.draft["searchPageSize"].as_i64().unwrap_or(20);
+            ui.horizontal(|ui| {
+                ui.label("每页搜索条数");
+                if ui.add(Slider::new(&mut page_size, 10..=50).step_by(5.0)).changed() {
+                    self.draft["searchPageSize"] = json!(page_size);
+                }
+            });
+            let mut font_size = self.draft["fontSize"].as_i64().unwrap_or(19);
+            ui.horizontal(|ui| {
+                ui.label("阅读字号");
+                if ui.add(Slider::new(&mut font_size, 12..=36).step_by(1.0)).changed() {
+                    self.draft["fontSize"] = json!(font_size);
+                }
+            });
+            let mut fmt = str_of(&self.draft["downloadFormat"]);
+            ui.horizontal(|ui| {
+                ui.label("默认下载格式");
+                for f in ["txt", "md", "epub"] {
+                    if ui.selectable_label(fmt == f, f).clicked() { fmt = f.into(); }
+                }
+                self.draft["downloadFormat"] = json!(fmt);
+            });
+        });
+        ui.add_space(14.0);
+
+        section_title(ui, &p, "Agent（可选）");
+        ui.group(|ui| {
+            ui.set_width(ui.available_width() - 4.0);
+            let mut base = str_of(&self.draft["agentBaseUrl"]);
+            let mut key = str_of(&self.draft["agentApiKey"]);
+            let mut model = str_of(&self.draft["agentModel"]);
+            ui.horizontal(|ui| {
+                ui.label("接口地址");
+                ui.add_sized([300.0, 30.0], egui::TextEdit::singleline(&mut base));
+            });
+            ui.horizontal(|ui| {
+                ui.label("API Key ");
+                ui.add_sized([300.0, 30.0], egui::TextEdit::singleline(&mut key).password(true));
+            });
+            ui.horizontal(|ui| {
+                ui.label("模型     ");
+                ui.add_sized([300.0, 30.0], egui::TextEdit::singleline(&mut model));
+            });
+            self.draft["agentBaseUrl"] = json!(base);
+            self.draft["agentApiKey"] = json!(key);
+            self.draft["agentModel"] = json!(model);
+            muted(ui, &p, "留空 API Key 即使用内置本地意图 Agent；填写后启用 10 个工具的多步调用。");
+        });
+        ui.add_space(14.0);
+
+        ui.horizontal(|ui| {
+            if primary_button(ui, &p, "保存设置").clicked() {
+                match crate::settings::patch(self.draft.clone()) {
+                    Ok(_) => {
+                        self.saved = true;
+                        action = Action::Toast("设置已保存".into());
+                    }
+                    Err(e) => action = Action::Toast(format!("保存失败：{e}")),
+                }
+            }
+            if self.saved {
+                ui.label(RichText::new("已保存").color(p.accent));
+            }
+            if crate::gate::logged_in() {
+                if ghost_button(ui, &p, "退出番茄账号").clicked() {
+                    crate::runtime_block_on(crate::account::logout());
+                    action = Action::Toast("已退出登录".into());
+                }
+            } else if ghost_button(ui, &p, "登录番茄账号").clicked() {
+                *c.login_open = true;
+                return crate::gui::pages::action_from_login(c.login_open);
+            }
+        });
+        if let Action::None = action {
+            crate::gui::pages::action_from_login(c.login_open)
+        } else {
+            action
+        }
+    }
+}
+
+pub struct LoginModal {
+    qr: AsyncVal<Value>,
+    qr_image: String,
+    token: String,
+    status: String,
+    poll_tick: u64,
+}
+
+impl Default for LoginModal {
+    fn default() -> Self {
+        Self {
+            qr: AsyncVal::new(),
+            qr_image: String::new(),
+            token: String::new(),
+            status: "正在获取二维码…".into(),
+            poll_tick: 0,
+        }
+    }
+}
+
+impl LoginModal {
+    pub fn reset(&mut self) {
+        self.qr.reset();
+        self.qr_image.clear();
+        self.token.clear();
+        self.status = "正在获取二维码…".into();
+        self.poll_tick = 0;
+    }
+
+    pub fn show(&mut self, ctx: &egui::Context, dark: bool, open: &mut bool) -> bool {
+        if !*open {
+            return false;
+        }
+        let p = palette(dark);
+        let mut logged_in = false;
+        egui::Window::new("登录番茄账号")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .default_width(340.0)
+            .show(ctx, |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(8.0);
+                    ui.label(RichText::new("请用番茄小说 App 扫码登录").size(15.0).strong());
+                    ui.add_space(6.0);
+                    ui.label(RichText::new("解锁「新上架」「发现好书」、云书架与完整正文").size(12.0).color(p.text_secondary));
+                    ui.add_space(12.0);
+                });
+                if self.token.is_empty() {
+                    if let Some(res) = self.qr.poll(|| async move { crate::account::get_qrcode().await }) {
+                        match res {
+                            Ok(v) => {
+                                self.token = str_of(&v["token"]);
+                                self.qr_image = str_of(&v["image"]);
+                                self.status = "等待扫码…".into();
+                            }
+                            Err(e) => self.status = format!("获取二维码失败：{e}"),
+                        }
+                    }
+                }
+                let img = self.qr_image.clone();
+                if !img.is_empty() {
+                    if let Some(bytes) = base64::Engine::decode(
+                        &base64::engine::general_purpose::STANDARD,
+                        img.trim_start_matches("data:image/png;base64,"),
+                    ).ok() {
+                        if let Ok(dyn_img) = image::load_from_memory(&bytes) {
+                            let rgba = dyn_img.to_rgba8();
+                            let color = egui::ColorImage::from_rgba_unmultiplied(
+                                [rgba.width() as usize, rgba.height() as usize],
+                                rgba.as_raw(),
+                            );
+                            let tex = ctx.load_texture("login-qr", color, egui::TextureOptions::LINEAR);
+                            ui.vertical_centered(|ui| {
+                                ui.add(
+                                    egui::Image::from_texture((
+                                        tex.id(),
+                                        Vec2::new(rgba.width() as f32, rgba.height() as f32),
+                                    ))
+                                    .fit_to_exact_size(Vec2::new(200.0, 200.0))
+                                    .corner_radius(CornerRadius::same(8)),
+                                );
+                            });
+                        }
+                    }
+                }
+                ui.vertical_centered(|ui| {
+                    ui.add_space(10.0);
+                    ui.label(RichText::new(&self.status).size(13.0).color(p.text_secondary));
+                    ui.add_space(12.0);
+                    if ghost_button(ui, &p, "关闭").clicked() {
+                        *open = false;
+                    }
+                });
+                if !self.token.is_empty() {
+                    self.poll_tick += 1;
+                    if self.poll_tick % 15 == 1 {
+                        let token = self.token.clone();
+                        let r = crate::runtime_block_on(crate::account::check_qrcode(&token));
+                        match r {
+                            Ok(v) => match str_of(&v["status"]).as_str() {
+                                "success" => {
+                                    self.status = "登录成功".into();
+                                    logged_in = true;
+                                    *open = false;
+                                }
+                                "scanned" => self.status = "已扫码，请在手机上确认…".into(),
+                                "expired" => {
+                                    self.status = "二维码已过期，请重新获取".into();
+                                    self.token.clear();
+                                    self.qr.reset();
+                                }
+                                _ => self.status = "等待扫码…".into(),
+                            },
+                            Err(e) => self.status = format!("查询状态失败：{e}"),
+                        }
+                    }
+                }
+            });
+        logged_in
+    }
+}
