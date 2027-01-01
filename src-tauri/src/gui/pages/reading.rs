@@ -447,7 +447,10 @@ impl ReaderPage {
         ui.add_space(6.0);
 
         // 顶部展开面板（Aa / 目录 / 书签 / 书内搜索）统一可滚动且限高，绝不挤走正文
+        // 全部关闭时不渲染容器：auto_shrink 会让空 ScrollArea 仍占满限高，留下一大块空白
+        let any_panel = self.toc_open || self.settings_open || self.bookmarks_open || self.search_open;
         let panel_max_h = (ui.available_height() * 0.45).max(160.0);
+        if any_panel {
         common::vscroll("reader-panels").max_height(panel_max_h).show(ui, |ui| {
         ui.set_width(ui.available_width());
         // Aa 排版设置面板（照原版上下分组）
@@ -638,6 +641,7 @@ impl ReaderPage {
         }
         });
         ui.add_space(4.0);
+        }
 
         // 加载目录
         let ch_res = self.load_chapters();
