@@ -48,7 +48,7 @@ impl BookSearch {
     }
 
     /// 后台开始扫描；每次命中都写回共享状态供界面即时显示
-    pub fn start(&self, book_id: String, chapters: Vec<(String, String)>, query: String, max_chapters: usize) {
+    pub fn start(&self, _book_id: String, chapters: Vec<(String, String)>, query: String, max_chapters: usize) {
         let q = query.trim().to_string();
         self.stop();
         *self.stop.lock().unwrap() = false;

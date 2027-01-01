@@ -106,7 +106,7 @@ impl OfflinePage {
         if items.is_empty() {
             ui.label(RichText::new("还没有离线书。可以从下方书架一键下载，或输入书号下载。").color(p.text_secondary));
         }
-        for t in items {
+        for t in &items {
             ui.group(|ui| {
                 ui.set_width(ui.available_width() - 4.0);
                 let title = str_of(&t["title"]);

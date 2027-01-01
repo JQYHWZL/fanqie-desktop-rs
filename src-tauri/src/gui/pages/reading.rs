@@ -70,7 +70,7 @@ impl BookPage {
     pub fn show(&mut self, c: &mut Ctx<'_>) -> Action {
         let p = palette(c.dark);
         let ui = &mut c.ui;
-        let mut action = Action::None;
+        let action = Action::None;
         if self.book_id.is_empty() {
             ui.label("未选择书籍");
             return action;
@@ -379,7 +379,7 @@ impl ReaderPage {
         let page_width = crate::settings::get_str("pageWidth");
         let page_mode = crate::settings::get_str("readingMode");
         let font_family = crate::settings::get_str("fontFamily");
-        let mut action = Action::None;
+        let action = Action::None;
         if self.book_id.is_empty() {
             ui.label("未选择书籍");
             return action;
