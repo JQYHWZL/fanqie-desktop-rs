@@ -519,10 +519,34 @@ fn apply_appearance(app: &tauri::AppHandle, mode: &str) {
     }
 }
 
+/// 在 Tauri 初始化之前推断应用数据根目录，使最早期失败也能写入 logs/app.log
+fn early_root() -> Option<std::path::PathBuf> {
+    let id = "com.fanqie.desktop";
+    #[cfg(target_os = "windows")]
+    let base = std::env::var_os("APPDATA").map(std::path::PathBuf::from);
+    #[cfg(target_os = "macos")]
+    let base = std::env::var_os("HOME")
+        .map(|h| std::path::PathBuf::from(h).join("Library/Application Support"));
+    #[cfg(target_os = "linux")]
+    let base = std::env::var_os("XDG_DATA_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/share")));
+    base.map(|p| p.join(id))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    if let Some(root) = early_root() {
+        util::init_root(root);
+    }
+    crate::applog!("进程启动 v{} {} {}", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH);
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        crate::applog!("发生 panic：{info}");
+        default_hook(info);
+    }));
     let api = Arc::new(AppApi::new());
-    tauri::Builder::default()
+    let res = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
@@ -572,6 +596,9 @@ pub fn run() {
             offline_start, offline_list, comment_list, audio_tones,
             store_get_bookshelf, store_get_settings
         ])
-        .run(tauri::generate_context!())
-        .expect("启动失败");
+        .run(tauri::generate_context!());
+    if let Err(e) = res {
+        crate::applog!("启动失败：{e}");
+        eprintln!("启动失败：{e}");
+    }
 }

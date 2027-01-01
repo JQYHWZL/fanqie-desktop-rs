@@ -18,8 +18,7 @@
         "minWidth": 820,
         "minHeight": 600,
         "backgroundColor": "#FAF9F5",
-        "dataDirectory": "fanqie-rs-webview",
-        "additionalBrowserArgs": "--disable-gpu --disable-gpu-compositing --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection"
+        "dataDirectory": "fanqie-rs-webview"
       }
     ],
     "security": { "csp": null }
