@@ -10,10 +10,14 @@ use serde_json::Value;
 use crate::gui::theme::{palette, Palette};
 use crate::util::str_of;
 
-/// 把一次异步请求的结果安全地交给立即模式 UI（无阻塞、无 RefCell 借用冲突）
+/// 把一次异步请求的结果安全地交给立即模式 UI。
+///
+/// 关键：结果取到后**保留在缓存里并标记 done**，之后每帧直接返回缓存，
+/// 不会重新发请求、也不会闪回「正在加载」。只有参数变化调用 `reset()` 才重新请求。
 pub struct AsyncVal<T> {
     slot: Arc<Mutex<Option<Result<T, String>>>>,
     busy: bool,
+    done: bool,
 }
 
 impl<T> Default for AsyncVal<T> {
@@ -24,36 +28,33 @@ impl<T> Default for AsyncVal<T> {
 
 impl<T> AsyncVal<T> {
     pub fn new() -> Self {
-        Self { slot: Arc::new(Mutex::new(None)), busy: false }
+        Self { slot: Arc::new(Mutex::new(None)), busy: false, done: false }
     }
 
     pub fn reset(&mut self) {
         self.busy = false;
+        self.done = false;
         if let Ok(mut g) = self.slot.lock() {
             *g = None;
         }
     }
-
-    pub fn take_if_ready(&mut self) -> Option<Result<T, String>> {
-        if let Ok(mut g) = self.slot.lock() {
-            if let Some(v) = g.take() {
-                self.busy = false;
-                return Some(v);
-            }
-        }
-        None
-    }
 }
 
-impl<T: Send + 'static> AsyncVal<T> {
+impl<T: Clone + Send + 'static> AsyncVal<T> {
+    /// 已完成时返回缓存结果；否则若有新结果到达则缓存并返回；否则启动一次请求
     pub fn poll<F, Fut>(&mut self, f: F) -> Option<Result<T, String>>
     where
         F: FnOnce() -> Fut + Send + 'static,
         Fut: Future<Output = Result<T, String>> + Send + 'static,
     {
+        if self.done {
+            return self.slot.lock().ok().and_then(|g| g.clone());
+        }
         if let Ok(mut g) = self.slot.lock() {
             if let Some(v) = g.take() {
                 self.busy = false;
+                self.done = true;
+                *g = Some(v.clone());
                 return Some(v);
             }
         }
@@ -66,6 +67,17 @@ impl<T: Send + 'static> AsyncVal<T> {
                     *g = Some(r);
                 }
             });
+        }
+        None
+    }
+
+    /// 事件型结果：只消费一次（用于「加载更多」「提交任务」等递增场景）
+    pub fn take_if_ready(&mut self) -> Option<Result<T, String>> {
+        if let Ok(mut g) = self.slot.lock() {
+            if let Some(v) = g.take() {
+                self.busy = false;
+                return Some(v);
+            }
         }
         None
     }
