@@ -874,6 +874,7 @@ pub struct DramaPage {
     volume: f32,
     show_danmaku: bool,
     auto_next: bool,
+    auto_next_pending: bool,
     theater: bool,
     fullscreen: bool,
     loaded_source: String,
@@ -912,6 +913,7 @@ impl Default for DramaPage {
             volume: 1.0,
             show_danmaku: true,
             auto_next: true,
+            auto_next_pending: false,
             theater: false,
             fullscreen: false,
             loaded_source: String::new(),
@@ -1304,6 +1306,9 @@ impl DramaPage {
                 .or_else(|| streams.first())
                 .map(|s| str_of(&s["src"]))
                 .unwrap_or_default();
+            if play_res.is_some() {
+                self.auto_next_pending = false;
+            }
             if !src.is_empty() && src != self.loaded_source {
                 self.loaded_source = src.clone();
                 if let Some(player) = c.media.as_deref_mut() {
@@ -1339,11 +1344,12 @@ impl DramaPage {
             let h = (video_rect.height() * ppp) as i32;
             player.set_rect(x, y, w, h, true);
 
-            if player.ended() && self.auto_next {
+            if player.ended() && self.auto_next && !self.auto_next_pending {
                 let idx = episodes.iter().position(|e| str_of(&e["videoId"]) == self.video_id);
                 if let Some(next) = idx.and_then(|i| episodes.get(i + 1)) {
                     self.video_id = str_of(&next["videoId"]);
                     self.loaded_source.clear();
+                    self.auto_next_pending = true;
                     self.play_data.reset();
                 }
             }
