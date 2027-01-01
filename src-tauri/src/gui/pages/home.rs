@@ -101,7 +101,7 @@ impl HomePage {
                                 book_grid(ui, &ctx, &books, c.covers, c.dark, &mut on_open, &mut on_download);
                                 if let Some(id) = on_open { action = Action::Nav(Nav::Book(id)); }
                                 if let Some(id) = on_download {
-                                    let _ = crate::gui::tools::quick_download(&id);
+                                    let _ = crate::gui::pages::tools::quick_download(&id);
                                     action = Action::Toast("已开始后台下载".into());
                                 }
                                 ui.add_space(16.0);
@@ -162,7 +162,7 @@ impl HomePage {
                 book_grid(ui, &ctx, &books, c.covers, c.dark, &mut on_open, &mut on_download);
                 if let Some(id) = on_open { action = Action::Nav(Nav::Book(id)); }
                 if let Some(id) = on_download {
-                    let _ = crate::gui::tools::quick_download(&id);
+                    let _ = crate::gui::pages::tools::quick_download(&id);
                     action = Action::Toast("已开始后台下载".into());
                 }
             }
@@ -240,7 +240,7 @@ impl ShelfPage {
         let mut grid = egui::Grid::new("shelf-grid")
             .num_columns(cols)
             .spacing(Vec2::new(20.0, 22.0))
-            .start(true);
+            ;
 
         for item in &items {
             let book = &item["book"];
@@ -471,7 +471,7 @@ impl SearchPage {
                 book_grid(ui, &ctx, &self.books, c.covers, c.dark, &mut on_open, &mut on_download);
                 if let Some(id) = on_open { action = Action::Nav(Nav::Book(id)); }
                 if let Some(id) = on_download {
-                    let _ = crate::gui::tools::quick_download(&id);
+                    let _ = crate::gui::pages::tools::quick_download(&id);
                     action = Action::Toast("已开始后台下载".into());
                 }
             }
@@ -489,7 +489,7 @@ impl SearchPage {
             let card_w = (avail - 20.0 * (cols - 1) as f32) / cols as f32;
             let cover_h = card_w * 4.0 / 3.0;
             let mut grid = egui::Grid::new("drama-search-grid")
-                .num_columns(cols).spacing(Vec2::new(20.0, 22.0)).start(true);
+                .num_columns(cols).spacing(Vec2::new(20.0, 22.0));
             for d in &self.dramas {
                 let sid = first_id(d, &["id", "series_id"]);
                 let vid = first_id(d, &["firstVideoId", "vid", "video_id"]);

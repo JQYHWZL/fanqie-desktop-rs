@@ -99,12 +99,10 @@ impl CoverCache {
             let u = url.to_string();
             let tx = self.tx.clone();
             crate::spawn_bg(async move {
-                let bytes = reqwest::get(&u)
-                    .await
-                    .and_then(|r| r.bytes())
-                    .await
-                    .map(|b| b.to_vec())
-                    .unwrap_or_default();
+                let bytes = match reqwest::get(&u).await {
+                    Ok(r) => r.bytes().await.map(|b| b.to_vec()).unwrap_or_default(),
+                    Err(_) => vec![],
+                };
                 let _ = tx.send((u, bytes));
             });
         }
@@ -195,7 +193,7 @@ pub fn book_grid(
     let mut grid = egui::Grid::new("book-grid")
         .num_columns(cols)
         .spacing(Vec2::new(20.0, 22.0))
-        .start(true);
+        ;
 
     for b in books.iter() {
         let id = str_of(&b["id"]);

@@ -1,6 +1,6 @@
 //! 与原版完全一致的暖调象牙白 / 暖炭灰视觉系统（Claude 风格 + 陶土橙强调色）。
 
-use egui::{Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, Selection, Style, Visuals};
+use egui::{Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, Style, Visuals};
 
 pub struct Palette {
     pub bg_primary: Color32,
@@ -77,8 +77,8 @@ pub fn install_fonts(ctx: &Context) {
     ];
     for path in candidates {
         if let Ok(bytes) = std::fs::read(path) {
-            if let Ok(_) = std::panic::catch_unwind(|| FontData::from_owned(bytes.clone())) {
-                fonts.font_data.insert("CJK".to_owned(), FontData::from_owned(bytes));
+            if let Ok(_) = std::panic::catch_unwind(|| FontData::from_owned(bytes.clone()).into::<std::sync::Arc<FontData>>()) {
+                fonts.font_data.insert("CJK".to_owned(), FontData::from_owned(bytes).into());
                 if let Some(p) = fonts.families.get_mut(&FontFamily::Proportional) {
                     p.insert(0, "CJK".to_owned());
                 }
@@ -104,10 +104,8 @@ pub fn apply_style(ctx: &Context, dark: bool) {
     v.extreme_bg_color = p.bg_card;
     v.code_bg_color = p.bg_secondary;
     v.hyperlink_color = p.accent;
-    v.selection = Selection {
-        bg_fill: p.accent_soft,
-        stroke: egui::Stroke::new(1.0, p.accent),
-    };
+    v.selection.bg_fill = p.accent_soft;
+    v.selection.stroke = egui::Stroke::new(1.0, p.accent);
     for w in [
         &mut v.widgets.inactive,
         &mut v.widgets.hovered,
@@ -126,7 +124,7 @@ pub fn apply_style(ctx: &Context, dark: bool) {
     v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, p.border);
     style.visuals = v;
     style.spacing.item_spacing = egui::vec2(8.0, 8.0);
-    style.spacing.window_margin = egui::Margin::same(16.0);
+    style.spacing.window_margin = egui::Margin::same(16);
     style.spacing.button_padding = egui::vec2(12.0, 7.0);
     ctx.set_style(style);
 }

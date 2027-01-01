@@ -1,17 +1,17 @@
 //! 本地下载、Agent、设置与扫码登录弹窗
 
 use base64::Engine as _;
-use egui::{CornerRadius, RichText, Vec2};
+use egui::{CornerRadius, Label, RichText, Slider, Vec2};
 use serde_json::{json, Value};
 
-use crate::gui::common::{ghost_button, login_gate, muted, page_title, primary_button, section_title, AsyncVal};
+use crate::gui::common::{ghost_button, muted, page_title, primary_button, section_title, AsyncVal};
 use crate::gui::pages::{Action, Ctx};
 use crate::gui::theme::palette;
 use crate::util::str_of;
 
 pub fn quick_download(book_id: &str) -> Result<String, String> {
     let fmt = crate::settings::get_str("downloadFormat");
-    let fmt = if fmt.is_empty() { "txt" } else { fmt };
+    let fmt = if fmt.is_empty() { "txt".to_string() } else { fmt };
     crate::runtime_block_on(crate::download::start(
         crate::api(),
         book_id,
@@ -131,7 +131,7 @@ impl DownloadsPage {
                 let file = str_of(&t["file"]);
                 if !file.is_empty() {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(&file).size(11.0).color(p.text_secondary).truncate());
+                        ui.add(Label::new(RichText::new(&file).size(11.0).color(p.text_secondary)).truncate());
                         if ui.small_button("打开所在目录").clicked() {
                             let dir = str_of(&t["dir"]);
                             if !dir.is_empty() { let _ = open::that(dir); }
@@ -283,7 +283,7 @@ impl SettingsPage {
             ui.horizontal_wrapped(|ui| {
                 ui.label("外观");
                 for (mode, label) in [("system", "跟随系统"), ("light", "浅色"), ("dark", "深色")] {
-                    if ui.selectable_label(str_of(&crate::store::get_appearance()) == mode, label).clicked() {
+                    if ui.selectable_label(crate::store::get_appearance() == mode, label).clicked() {
                         let _ = crate::store::save_appearance(mode);
                     }
                 }
@@ -359,7 +359,6 @@ impl SettingsPage {
                 }
             } else if ghost_button(ui, &p, "登录番茄账号").clicked() {
                 *c.login_open = true;
-                return crate::gui::pages::action_from_login(c.login_open);
             }
         });
         if let Action::None = action {

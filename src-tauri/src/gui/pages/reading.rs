@@ -140,9 +140,7 @@ impl BookPage {
         if !desc.is_empty() {
             ui.label(RichText::new("简介").size(15.0).strong());
             ui.add_space(6.0);
-            ui.label(RichText::new(&desc).size(13.0).color(p.text_secondary).wrap_mode(
-                egui::TextWrapMode::Wrap,
-            ));
+            ui.label(RichText::new(&desc).size(13.0).color(p.text_secondary));
             ui.add_space(18.0);
         }
 
@@ -263,7 +261,7 @@ impl ReaderPage {
             if ghost_button(ui, &p, "← 返回详情").clicked() {
                 action = Action::Nav(Nav::Book(self.book_id.clone()));
             }
-            ui.label(RichText::new(&self.chapter_id).size(12.0).color(p.text_secondary).truncate());
+            ui.add(Label::new(RichText::new(&self.chapter_id).size(12.0).color(p.text_secondary)).truncate());
             if ghost_button(ui, &p, "目录").clicked() { self.toc_open = !self.toc_open; }
             if ui.small_button("A-").clicked() {
                 font_size = (font_size - 2.0).max(12.0);
@@ -592,13 +590,13 @@ impl DramaPage {
                 let mut lane = 0usize;
                 for (tm, text) in &self.danmaku_items {
                     if *tm <= t && t - *tm < 8.0 {
-                        let progress = (t - *tm) / 8.0;
+                        let progress = ((t - *tm) / 8.0) as f32;
                         let tx = video_rect.right() - progress * (video_rect.width() + 260.0);
                         let ty = video_rect.top() + 18.0 + (lane % 6) as f32 * 26.0;
                         if tx + 120.0 > video_rect.left() {
                             ui.painter().text(
                                 egui::pos2(tx, ty),
-                                Align::LEFT_TOP,
+                                egui::Align2::LEFT_TOP,
                                 text,
                                 egui::FontId::proportional(15.0),
                                 egui::Color32::from_rgb(255, 255, 255),
@@ -633,7 +631,7 @@ impl DramaPage {
                 }
                 ui.add_space(8.0);
                 ui.label("音量");
-                ui.add(Slider::new(&mut self.volume, 0.0..=1.0).show_value(false).desired_width(70.0));
+                ui.add_sized([70.0, 18.0], Slider::new(&mut self.volume, 0.0..=1.0).show_value(false));
                 player.set_volume(self.volume as f64);
             }
         });

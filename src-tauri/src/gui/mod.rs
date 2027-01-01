@@ -5,7 +5,7 @@ pub mod media;
 pub mod pages;
 pub mod theme;
 
-use egui::{Align, CornerRadius, Margin, RichText, SidePanel};
+use egui::{Align, CornerRadius, Label, RichText, SidePanel};
 
 use common::CoverCache;
 use pages::home::{HomePage, SearchPage, ShelfPage};
@@ -209,11 +209,13 @@ impl App {
                     });
                     ui.add_space(8.0);
                     ui.label(RichText::new("数据目录").size(11.0).color(p.text_secondary));
-                    ui.label(
-                        RichText::new(crate::util::data_dir().to_string_lossy())
-                            .size(10.0)
-                            .color(p.text_secondary)
-                            .truncate(),
+                    ui.add(
+                        Label::new(
+                            RichText::new(crate::util::data_dir().to_string_lossy())
+                                .size(10.0)
+                                .color(p.text_secondary),
+                        )
+                        .truncate(),
                     );
                     ui.add_space(8.0);
                 });
@@ -235,14 +237,15 @@ impl eframe::App for App {
 
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.painter().rect_filled(ui.max_rect(), 0, p.bg_primary);
-            let mut content = ui.child_ui(
-                ui.max_rect().shrink(Margin {
-                    left: 32.0,
-                    right: 32.0,
-                    top: 56.0,
-                    bottom: 24.0,
-                }),
-                egui::Layout::top_down(egui::Align::LEFT),
+            let full = ui.max_rect();
+            let content_rect = egui::Rect::from_min_max(
+                full.min + egui::vec2(32.0, 56.0),
+                full.max - egui::vec2(32.0, 24.0),
+            );
+            let mut content = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(content_rect)
+                    .layout(egui::Layout::top_down(egui::Align::LEFT)),
             );
 
             // 顶部返回按钮（详情页）

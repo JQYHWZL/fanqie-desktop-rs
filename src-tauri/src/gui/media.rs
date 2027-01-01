@@ -8,16 +8,18 @@ mod win {
     use windows::core::{w, BSTR};
     use windows::Win32::Foundation::{GetLastError, HWND, LPARAM, RECT};
     use windows::Win32::Media::MediaFoundation::{
-        CoCreateInstance as MfCoCreateInstance, IMFAttributes, IMFMediaEngine,
-        IMFMediaEngineClassFactory, MFCreateAttributes, MFStartup,
-        CLSCTX_INPROC_SERVER, CLSID_MFMediaEngineClassFactory,
-        MF_MEDIA_ENGINE_PLAYBACK_HWND, MF_VERSION,
+        IMFAttributes, IMFMediaEngine, IMFMediaEngineClassFactory, MFCreateAttributes, MFStartup,
+        CLSID_MFMediaEngineClassFactory, MF_MEDIA_ENGINE_PLAYBACK_HWND, MF_VERSION,
     };
-    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, COINIT_APARTMENTTHREADED};
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
+        COINIT_APARTMENTTHREADED,
+    };
+    use windows::Win32::System::Threading::GetCurrentProcessId;
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DestroyWindow, EnumWindows, GetClientRect, GetCurrentProcessId,
-        GetWindowThreadProcessId, SetWindowPos, ShowWindow, SWP_NOACTIVATE, SWP_NOZORDER,
-        SW_HIDE, SW_SHOW, WS_CHILD, WS_VISIBLE,
+        CreateWindowExW, DestroyWindow, EnumWindows, GetClientRect, GetWindowThreadProcessId,
+        SetWindowPos, ShowWindow, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_SHOW, WS_CHILD,
+        WS_VISIBLE,
     };
 
     use super::NativePlayer;
