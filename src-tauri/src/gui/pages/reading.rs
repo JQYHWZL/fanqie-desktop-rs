@@ -1,10 +1,13 @@
 //! 书籍详情、阅读器、短剧原生播放三个页面
 
-use egui::{Align, CornerRadius, Label, Layout, RichText, Sense, Slider, Vec2};
+use egui::{Align, CornerRadius, Label, Layout, Rect, RichText, Sense, Slider, Vec2};
 use serde_json::{json, Value};
 
-use crate::gui::common::{ghost_button, login_gate, muted, page_title, primary_button, section_title, AsyncVal};
-use crate::gui::pages::{books_of, first_id, Action, Ctx};
+use crate::gui::common::{
+    ghost_button, login_gate, muted, page_title, primary_button, section_title, underline_tabs,
+    AsyncVal, CoverCache,
+};
+use crate::gui::pages::{books_of, first_id, fmt_count, Action, Ctx};
 use crate::gui::theme::palette;
 use crate::gui::Nav;
 use crate::util::str_of;
@@ -677,8 +680,26 @@ impl ReaderPage {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DramaTab {
+    Discover,
+    Search,
+}
+
 pub struct DramaPage {
+    tab: DramaTab,
     rank: AsyncVal<Value>,
+    rank_done: bool,
+    rank_offset: u64,
+    rank_session: String,
+    rank_items: Vec<Value>,
+    rank_has_more: bool,
+    search_query: String,
+    search_results: AsyncVal<Value>,
+    drama_items: Vec<Value>,
+    drama_offset: u64,
+    drama_has_more: bool,
+    // 播放页状态
     series: Option<String>,
     series_data: AsyncVal<Value>,
     video_id: String,
@@ -689,6 +710,8 @@ pub struct DramaPage {
     volume: f32,
     show_danmaku: bool,
     auto_next: bool,
+    theater: bool,
+    fullscreen: bool,
     loaded_source: String,
     danmaku_items: Vec<(f64, String)>,
     initialized_player: bool,
@@ -698,7 +721,18 @@ pub struct DramaPage {
 impl Default for DramaPage {
     fn default() -> Self {
         Self {
+            tab: DramaTab::Discover,
             rank: AsyncVal::new(),
+            rank_done: false,
+            rank_offset: 0,
+            rank_session: String::new(),
+            rank_items: Vec::new(),
+            rank_has_more: false,
+            search_query: String::new(),
+            search_results: AsyncVal::new(),
+            drama_items: Vec::new(),
+            drama_offset: 0,
+            drama_has_more: false,
             series: None,
             series_data: AsyncVal::new(),
             video_id: String::new(),
@@ -709,6 +743,8 @@ impl Default for DramaPage {
             volume: 1.0,
             show_danmaku: true,
             auto_next: true,
+            theater: false,
+            fullscreen: false,
             loaded_source: String::new(),
             danmaku_items: Vec::new(),
             initialized_player: false,
@@ -724,8 +760,11 @@ impl DramaPage {
         self.series_data.reset();
         self.play_data.reset();
         self.danmaku_data.reset();
+        self.quality.clear();
         self.loaded_source.clear();
         self.danmaku_items.clear();
+        self.theater = false;
+        self.toast = None;
     }
 
     pub fn home(&mut self) {
@@ -736,6 +775,8 @@ impl DramaPage {
         self.danmaku_data.reset();
         self.loaded_source.clear();
         self.danmaku_items.clear();
+        self.theater = false;
+        self.toast = None;
     }
 
     pub fn hide_player(player: &mut crate::gui::media::NativePlayer) {
@@ -743,10 +784,129 @@ impl DramaPage {
         player.pause();
     }
 
-    fn load_rank(&mut self) -> Option<Result<Value, String>> {
-        self.rank.poll(|| async move {
-            crate::hongguo::rank("", "", 0, "", &[]).await
-        })
+    fn load_rank(&mut self, append: bool) {
+        if self.rank_done && !append { return; }
+        let offset = self.rank_offset;
+        let session = self.rank_session.clone();
+        let seen: Vec<String> = Vec::new();
+        self.rank.reset();
+        self.rank.poll(move || async move {
+            crate::hongguo::rank("", "", offset, &session, &seen).await
+        });
+    }
+
+    fn consume_rank(&mut self) {
+        if let Some(res) = self.rank.take_if_ready() {
+            self.rank_done = true;
+            match res {
+                Ok(v) => {
+                    if !self.rank_items.is_empty() {
+                        // 加载更多：去重追加
+                        let mut seen: std::collections::HashSet<String> =
+                            self.rank_items.iter().map(|i| first_id(i, &["id", "series_id"])).collect();
+                        for item in v["items"].as_array().into_iter().flatten() {
+                            let id = first_id(item, &["id", "series_id"]);
+                            if !id.is_empty() && seen.insert(id) {
+                                self.rank_items.push(item.clone());
+                            }
+                        }
+                    } else {
+                        self.rank_items = v["items"].as_array().cloned().unwrap_or_default();
+                    }
+                    self.rank_has_more = v["hasMore"].as_bool().unwrap_or(false);
+                    self.rank_offset = v["nextOffset"].as_u64().unwrap_or(self.rank_offset + 20);
+                    self.rank_session = crate::util::str_of(&v["session"]);
+                }
+                Err(e) => self.toast = Some(format!("短剧榜单加载失败：{e}")),
+            }
+        }
+    }
+
+    fn submit_search(&mut self, append: bool) {
+        let q = self.search_query.clone();
+        if q.is_empty() { return; }
+        let offset = self.drama_offset;
+        self.search_results.reset();
+        self.search_results.poll(move || async move {
+            crate::search::dramas(&q, offset).await
+        });
+        let _ = append;
+    }
+
+    fn consume_search(&mut self, append: bool) {
+        if let Some(res) = self.search_results.take_if_ready() {
+            match res {
+                Ok(v) => {
+                    if !append { self.drama_items.clear(); }
+                    let mut seen: std::collections::HashSet<String> =
+                        self.drama_items.iter().map(|i| first_id(i, &["id", "series_id"])).collect();
+                    for item in v["items"].as_array().into_iter().flatten() {
+                        let id = first_id(item, &["id", "series_id"]);
+                        if !id.is_empty() && seen.insert(id) {
+                            self.drama_items.push(item.clone());
+                        }
+                    }
+                    self.drama_offset = v["offset"].as_u64().unwrap_or(self.drama_offset + 20);
+                    self.drama_has_more = v["hasMore"].as_bool().unwrap_or(false);
+                }
+                Err(e) => self.toast = Some(format!("短剧搜索失败：{e}")),
+            }
+        }
+    }
+
+    fn render_cards(
+        ui: &mut Ui,
+        ctx: &egui::Context,
+        items: &[Value],
+        covers: &mut CoverCache,
+        dark: bool,
+        on_open: &mut Option<(String, String)>,
+    ) {
+        let p = palette(dark);
+        let avail = (ui.available_width() - 8.0).max(160.0);
+        let cols = ((avail + 20.0) / 180.0).floor().max(1.0) as usize;
+        let card_w = (avail - 20.0 * (cols - 1) as f32) / cols as f32;
+        let cover_h = card_w * 4.0 / 3.0;
+        let covers: &mut CoverCache = &mut *covers;
+        for row in items.chunks(cols) {
+            let base = ui.cursor().min;
+            for (i, d) in row.iter().enumerate() {
+                let cell = Rect::from_min_size(
+                    egui::pos2(base.x + i as f32 * (card_w + 20.0), base.y),
+                    Vec2::new(card_w, cover_h + 62.0),
+                );
+                let mut cui = ui.new_child(
+                    egui::UiBuilder::new().max_rect(cell).layout(Layout::top_down(Align::Min)),
+                );
+                cui.set_width(card_w);
+                let sid = first_id(d, &["id", "series_id"]);
+                let vid = first_id(d, &["firstVideoId", "vid"]);
+                let title = str_of(&d["title"]);
+                let cover = str_of(&d["cover"]);
+                let sub = [
+                    fmt_count(&d["episodeCount"]),
+                    str_of(&d["score"]),
+                ].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+                let tex = covers.get(ctx, &cover);
+                let r = cui.allocate_response(Vec2::new(card_w, cover_h), Sense::click());
+                cui.painter().rect_filled(r.rect, CornerRadius::same(8), p.bg_card);
+                if let Some(t) = tex {
+                    egui::Image::from_texture((t.id(), Vec2::new(card_w, cover_h)))
+                        .fit_to_exact_size(Vec2::new(card_w, cover_h))
+                        .corner_radius(CornerRadius::same(8))
+                        .paint_at(&cui, r.rect);
+                }
+                if r.clicked() && !sid.is_empty() {
+                    *on_open = Some((sid.clone(), vid.clone()));
+                }
+                cui.add_space(8.0);
+                cui.add(Label::new(RichText::new(&title).size(14.0).color(p.text_primary)).truncate());
+                if !sub.is_empty() {
+                    cui.add(Label::new(RichText::new(&sub).size(11.0).color(p.text_secondary)).truncate());
+                }
+            }
+            ui.allocate_space(Vec2::new(avail, cover_h + 84.0));
+        }
     }
 
     fn load_series(&mut self) -> Option<Result<Value, String>> {
@@ -773,41 +933,104 @@ impl DramaPage {
                 for d in v["items"].as_array().into_iter().flatten() {
                     let t = d["time"].as_f64().or_else(|| d["timeMs"].as_f64().map(|x| x / 1000.0)).unwrap_or(0.0);
                     let text = str_of(&d["text"]);
-                    if !text.is_empty() {
-                        items.push((t, text));
-                    }
+                    if !text.is_empty() { items.push((t, text)); }
                 }
                 self.danmaku_items = items;
             }
         }
     }
 
-    pub fn show(&mut self, c: &mut Ctx<'_>) -> Action {
+    fn show_home(&mut self, c: &mut Ctx<'_>) -> Action {
         let p = palette(c.dark);
         let ui = &mut c.ui;
         let mut action = Action::None;
+        // 首页隐藏视频子窗口，避免遮挡
+        if let Some(player) = c.media.as_deref_mut() {
+            player.set_rect(0, 0, 0, 0, false);
+            player.pause();
+        }
         page_title(ui, &p, "短剧");
+        let mut tab = match self.tab {
+            DramaTab::Discover => "发现",
+            DramaTab::Search => "搜索",
+        }.to_string();
+        if crate::gui::common::underline_tabs(
+            ui, &p, &[("发现", "发现"), ("搜索", "搜索")], &mut tab,
+        ) {
+            self.tab = if tab == "搜索" { DramaTab::Search } else { DramaTab::Discover };
+        }
+        ui.add_space(12.0);
 
-        let rank_res = self.load_rank();
-        if let Some(Ok(v)) = rank_res {
-            let items = v["items"].as_array().cloned().unwrap_or_default();
-            if self.series.is_none() && !items.is_empty() {
-                ui.horizontal_wrapped(|ui| {
-                    for item in items.iter().take(12) {
-                        let title = str_of(&item["title"]);
-                        let sid = first_id(item, &["id", "series_id"]);
-                        let vid = first_id(item, &["firstVideoId", "vid"]);
-                        if ghost_button(ui, &p, &title).clicked() {
-                            self.open(&sid, &vid);
-                        }
+        let mut on_open = None;
+        match self.tab {
+            DramaTab::Discover => {
+                if self.rank_items.is_empty() && !self.rank_done {
+                    self.load_rank(false);
+                }
+                self.consume_rank();
+                let ctx = ui.ctx().clone();
+                Self::render_cards(ui, &ctx, &self.rank_items, c.covers, c.dark, &mut on_open);
+                if self.rank_has_more {
+                    ui.add_space(10.0);
+                    if primary_button(ui, &p, "加载更多短剧").clicked() {
+                        self.load_rank(true);
+                    }
+                }
+            }
+            DramaTab::Search => {
+                ui.horizontal(|ui| {
+                    let w = ui.available_width() - 100.0;
+                    ui.add_sized([w.max(140.0), 38.0], egui::TextEdit::singleline(&mut self.search_query)
+                        .hint_text("搜索短剧名称"));
+                    if primary_button(ui, &p, "搜索").clicked() {
+                        self.drama_offset = 0;
+                        self.drama_has_more = false;
+                        self.submit_search(false);
                     }
                 });
-                ui.add_space(14.0);
+                ui.add_space(12.0);
+                self.consume_search(false);
+                let ctx = ui.ctx().clone();
+                Self::render_cards(ui, &ctx, &self.drama_items, c.covers, c.dark, &mut on_open);
+                if self.drama_has_more {
+                    ui.add_space(10.0);
+                    if primary_button(ui, &p, "加载更多").clicked() {
+                        self.submit_search(true);
+                    }
+                } else if self.drama_items.is_empty() && !self.search_query.is_empty() {
+                    muted(ui, &p, "没有找到相关短剧");
+                }
             }
         }
+        if let Some((sid, vid)) = on_open {
+            action = Action::Nav(Nav::Drama(sid, vid));
+        }
+        if let Some(msg) = &self.toast {
+            ui.add_space(8.0);
+            ui.label(RichText::new(msg).size(12.0).color(p.danger));
+        }
+        action
+    }
 
+    pub fn show(&mut self, c: &mut Ctx<'_>) -> Action {
+        if self.series.is_none() {
+            return self.show_home(c);
+        }
+        let p = palette(c.dark);
+        let ui = &mut c.ui;
+        let mut action = Action::None;
+        self.fullscreen = ui.ctx().input(|i| i.viewport().fullscreen.unwrap_or(false));
         let series_res = self.load_series();
         let play_res = self.load_play();
+
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("短剧").size(20.0).strong().color(p.text_primary));
+            ui.add_space(12.0);
+            if ghost_button(ui, &p, "← 返回短剧列表").clicked() {
+                action = Action::Nav(Nav::DramaHome);
+            }
+        });
+        ui.add_space(8.0);
 
         if let Some(Err(ref e)) = series_res {
             ui.label(RichText::new(format!("剧集加载失败：{e}")).color(p.danger));
@@ -829,7 +1052,7 @@ impl DramaPage {
             let src = streams.iter()
                 .find(|s| str_of(&s["definition"]) == self.quality)
                 .or_else(|| streams.first())
-                .and_then(|s| Some(str_of(&s["src"])))
+                .map(|s| str_of(&s["src"]))
                 .unwrap_or_default();
             if !src.is_empty() && src != self.loaded_source {
                 self.loaded_source = src.clone();
@@ -850,9 +1073,13 @@ impl DramaPage {
             ui.label(RichText::new(format!("播放源加载失败：{e}")).color(p.danger));
         }
 
-        // 原生视频画面区域（子 HWND 覆盖在此矩形上）
+        // 原生视频画面区域（剧场模式放大 / 全屏）
         let avail_w = ui.available_width();
-        let video_h = (avail_w * 0.5625).min(460.0).max(180.0);
+        let video_h = if self.theater || self.fullscreen {
+            (avail_w * 0.5625).max(360.0)
+        } else {
+            (avail_w * 0.5625).min(460.0).max(180.0)
+        };
         let video_rect = ui.allocate_response(Vec2::new(avail_w, video_h), Sense::hover()).rect;
         ui.painter().rect_filled(video_rect, CornerRadius::same(8), egui::Color32::from_gray(18));
 
@@ -875,7 +1102,6 @@ impl DramaPage {
             if !player.last_error.is_empty() {
                 self.toast = Some(player.last_error.clone());
             }
-            // 弹幕层
             if self.show_danmaku && !self.danmaku_items.is_empty() {
                 let t = player.current_time();
                 let mut lane = 0usize;
@@ -925,6 +1151,14 @@ impl DramaPage {
                 ui.add_sized([70.0, 18.0], Slider::new(&mut self.volume, 0.0..=1.0).show_value(false));
                 player.set_volume(self.volume as f64);
             }
+            ui.add_space(8.0);
+            if ghost_button(ui, &p, if self.theater { "还原画面" } else { "放大画面" }).clicked() {
+                self.theater = !self.theater;
+            }
+            if ghost_button(ui, &p, if self.fullscreen { "退出全屏" } else { "全屏" }).clicked() {
+                self.fullscreen = !self.fullscreen;
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
+            }
         });
         ui.horizontal(|ui| {
             ui.label("倍速");
@@ -955,7 +1189,7 @@ impl DramaPage {
         if !episodes.is_empty() {
             ui.add_space(14.0);
             section_title(ui, &p, "选集");
-            egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
+            egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     for (i, e) in episodes.iter().enumerate() {
                         let vid = str_of(&e["videoId"]);

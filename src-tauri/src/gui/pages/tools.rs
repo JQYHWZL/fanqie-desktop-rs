@@ -457,6 +457,7 @@ impl SettingsPage {
                 match crate::settings::patch(self.draft.clone()) {
                     Ok(_) => {
                         self.saved = true;
+                        crate::mcp::start_http_if_enabled();
                         action = Action::Toast("设置已保存".into());
                     }
                     Err(e) => action = Action::Toast(format!("保存失败：{e}")),
