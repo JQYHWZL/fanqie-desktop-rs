@@ -13,6 +13,7 @@ pub enum Action {
     None,
     Nav(Nav),
     Login,
+    Download(String),
     Toast(String),
 }
 

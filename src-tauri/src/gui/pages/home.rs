@@ -57,9 +57,9 @@ impl HomePage {
                 self.channel_data.reset();
             }
         }
-        ui.add_space(8.0);
+        ui.add_space(4.0);
         ui.separator();
-        ui.add_space(16.0);
+        ui.add_space(8.0);
 
         if let Some(tab) = self.channel {
             let name = CHANNELS.iter().find(|(t, _)| *t == tab).map(|(_, n)| *n).unwrap_or("频道");
@@ -103,9 +103,8 @@ impl HomePage {
                                 book_grid(ui, &ctx, &books, c.covers, c.dark, &mut on_open, &mut on_download);
                                 if let Some(id) = on_open { action = Action::Nav(Nav::Book(id)); }
                                 if let Some(id) = on_download {
-                                    let _ = crate::gui::pages::tools::quick_download(&id);
-                                    action = Action::Toast("已开始后台下载".into());
-                                }
+                    action = Action::Download(id);
+                }
                                 ui.add_space(16.0);
                             }
                         }
@@ -137,7 +136,7 @@ impl HomePage {
         if underline_tabs(ui, &p, &refs, &mut self.board) {
             self.board_data.reset();
         }
-        ui.add_space(16.0);
+        ui.add_space(8.0);
 
         let board = self.board.clone();
         if let Some(v) = self.board_data.poll(move || async move {
@@ -147,7 +146,7 @@ impl HomePage {
             let desc = str_of(&v["desc"]);
             if !desc.is_empty() {
                 muted(ui, &p, &desc);
-                ui.add_space(10.0);
+                ui.add_space(8.0);
             }
             let books = books_of(&v);
             if books.is_empty() {
@@ -164,8 +163,7 @@ impl HomePage {
                 book_grid(ui, &ctx, &books, c.covers, c.dark, &mut on_open, &mut on_download);
                 if let Some(id) = on_open { action = Action::Nav(Nav::Book(id)); }
                 if let Some(id) = on_download {
-                    let _ = crate::gui::pages::tools::quick_download(&id);
-                    action = Action::Toast("已开始后台下载".into());
+                    action = Action::Download(id);
                 }
             }
             return action;
@@ -191,10 +189,11 @@ impl ShelfPage {
         let p = palette(c.dark);
         let ui = &mut c.ui;
         let mut action = Action::None;
-        page_title(ui, &p, "书架");
-
+        // 标题与操作按钮平列在同一行
         ui.horizontal(|ui| {
             ui.set_width(ui.available_width());
+            ui.label(RichText::new("书架").size(20.0).strong().color(p.text_primary));
+            ui.add_space(16.0);
             if self.syncing {
                 ui.label(RichText::new("同步中…").color(p.text_secondary));
             } else if ghost_button(ui, &p, "同步云书架").clicked() {
@@ -229,7 +228,7 @@ impl ShelfPage {
                 }
             }
         });
-        ui.add_space(12.0);
+        ui.add_space(16.0);
 
         let shelf = crate::store::get_bookshelf();
         let items = shelf.as_array().cloned().unwrap_or_default();
@@ -238,13 +237,15 @@ impl ShelfPage {
             return action;
         }
 
-        let avail = ui.available_width();
+        let avail = (ui.available_width() - 4.0).max(160.0);
         let cols = ((avail + 20.0) / 180.0).floor().max(1.0) as usize;
         let card_w = (avail - 20.0 * (cols - 1) as f32) / cols as f32;
         let cover_h = card_w * 4.0 / 3.0;
         let covers: &mut CoverCache = &mut *c.covers;
         egui::Grid::new("shelf-grid")
             .num_columns(cols)
+            .min_col_width(card_w)
+            .max_col_width(card_w)
             .spacing(Vec2::new(20.0, 22.0))
             .show(ui, |ui| {
                 for item in &items {
@@ -260,6 +261,7 @@ impl ShelfPage {
                         Vec2::new(card_w, 0.0),
                         egui::Layout::top_down(egui::Align::Min),
                         |ui| {
+                            ui.set_width(card_w);
                             let r = ui.allocate_response(Vec2::new(card_w, cover_h), egui::Sense::click());
                             ui.painter().rect_filled(r.rect, egui::CornerRadius::same(8), p.bg_card);
                             if let Some(t) = tex {
@@ -294,10 +296,10 @@ impl ShelfPage {
                                 ));
                             }
                             ui.horizontal(|ui| {
-                                if ui.small_button("详情").clicked() {
+                                if ui.add_sized([60.0, 28.0], egui::Button::new("详情")).clicked() {
                                     action = Action::Nav(Nav::Book(id.clone()));
                                 }
-                                if ui.small_button("续读").clicked() {
+                                if ui.add_sized([60.0, 28.0], egui::Button::new("续读")).clicked() {
                                     let last_id = str_of(&item["lastReadChapterId"]);
                                     action = Action::Nav(Nav::Reader(id.clone(), last_id));
                                 }
@@ -476,8 +478,7 @@ impl SearchPage {
                 book_grid(ui, &ctx, &self.books, c.covers, c.dark, &mut on_open, &mut on_download);
                 if let Some(id) = on_open { action = Action::Nav(Nav::Book(id)); }
                 if let Some(id) = on_download {
-                    let _ = crate::gui::pages::tools::quick_download(&id);
-                    action = Action::Toast("已开始后台下载".into());
+                    action = Action::Download(id);
                 }
             }
             if self.has_more && !self.loading {

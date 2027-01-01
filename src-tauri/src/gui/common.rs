@@ -235,13 +235,16 @@ pub fn book_grid(
     on_download: &mut Option<String>,
 ) {
     let p = palette(dark);
-    let avail = ui.available_width();
+    // 与原版 .book-grid 一致：auto-fill minmax(160px, 1fr)，gap 20px，严格限制在可用宽度内折行
+    let avail = (ui.available_width() - 4.0).max(160.0);
     let cols = ((avail + 20.0) / 180.0).floor().max(1.0) as usize;
     let card_w = (avail - 20.0 * (cols - 1) as f32) / cols as f32;
     let cover_h = card_w * 4.0 / 3.0;
 
     egui::Grid::new("book-grid")
         .num_columns(cols)
+        .min_col_width(card_w)
+        .max_col_width(card_w)
         .spacing(Vec2::new(20.0, 22.0))
         .show(ui, |ui| {
             for b in books.iter() {
@@ -253,6 +256,7 @@ pub fn book_grid(
                     Vec2::new(card_w, 0.0),
                     Layout::top_down(Align::Min),
                     |ui| {
+                        ui.set_width(card_w);
                         let tex = covers.get(ctx, &cover);
                         let cover_rect = ui.allocate_response(Vec2::new(card_w, cover_h), egui::Sense::click());
                         let painter = ui.painter();
@@ -274,20 +278,30 @@ pub fn book_grid(
                             *on_open = Some(id.clone());
                         }
                         ui.add_space(8.0);
-                        ui.set_width(card_w);
                         ui.add(
                             egui::Label::new(
                                 RichText::new(&title).size(14.0).color(p.text_primary),
                             )
                             .truncate(),
                         );
+                        ui.add_space(2.0);
                         ui.add(
                             egui::Label::new(
                                 RichText::new(&author).size(12.0).color(p.text_secondary),
                             )
                             .truncate(),
                         );
-                        if cover_rect.hovered() && !id.is_empty() && ui.small_button("下载").clicked() {
+                        ui.add_space(6.0);
+                        if !id.is_empty()
+                            && ui.add_sized(
+                                [card_w, 30.0],
+                                egui::Button::new(RichText::new("下载到本地").size(12.0))
+                                    .fill(if cover_rect.hovered() { p.hover_fill } else { p.bg_secondary })
+                                    .stroke(Stroke::new(1.0, p.border))
+                                    .corner_radius(CornerRadius::same(8)),
+                            )
+                            .clicked()
+                        {
                             *on_download = Some(id.clone());
                         }
                     },

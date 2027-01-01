@@ -181,8 +181,20 @@ impl AgentPage {
         }
 
         let hist = crate::agent::history();
-        egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
+        let max_h = (ui.available_height() - 96.0).max(160.0);
+        egui::ScrollArea::vertical().max_height(max_h).auto_shrink([false; 2]).show(ui, |ui| {
             ui.set_width(ui.available_width());
+            if hist.as_array().map_or(true, |a| a.is_empty()) {
+                ui.group(|ui| {
+                    ui.set_width(ui.available_width() - 4.0);
+                    ui.label(RichText::new("你好，我是番茄小说 Agent").size(15.0).strong());
+                    ui.add_space(8.0);
+                    ui.label(RichText::new("可以直接让我搜书、搜短剧、下载小说到本地、查看书架或读取数据目录。无需配置 API Key 即可使用。").size(13.0).color(p.text_secondary));
+                    ui.add_space(10.0);
+                    ui.label(RichText::new("试试：搜索三体 · 下载 12345 · 查看书架 · 找短剧").size(12.0).color(p.accent));
+                });
+                return;
+            }
             for m in hist.as_array().into_iter().flatten() {
                 let role = str_of(&m["role"]);
                 let content = str_of(&m["content"]);
@@ -254,8 +266,10 @@ impl SettingsPage {
             muted(ui, &p, "数据目录（沿用旧版位置，启动时自动承接旧书架、设置与离线书）");
             ui.label(RichText::new(str_of(&self.draft["dataDir"])).size(13.0).color(p.text_primary));
             ui.add_space(8.0);
-            muted(ui, &p, "下载目录");
-            ui.label(RichText::new(str_of(&self.draft["downloadDir"])).size(13.0).color(p.text_primary));
+            muted(ui, &p, "下载目录（留空则使用 数据目录/downloads）");
+            let mut dl_dir = str_of(&self.draft["downloadDir"]);
+            ui.add_sized([ui.available_width() - 8.0, 32.0], egui::TextEdit::singleline(&mut dl_dir).hint_text("留空为默认目录"));
+            self.draft["downloadDir"] = json!(dl_dir);
             ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {
                 if ghost_button(ui, &p, "打开数据目录").clicked() {
@@ -489,5 +503,102 @@ impl LoginModal {
                 }
             });
         logged_in
+    }
+}
+
+/// 下载前确认弹窗：先询问保存位置与格式，可勾选「记住该目录，下次不再询问」
+#[derive(Default)]
+pub struct DownloadPrompt {
+    pub open: bool,
+    pub book_id: String,
+    pub dir: String,
+    pub format: String,
+    pub remember: bool,
+}
+
+impl DownloadPrompt {
+    pub fn ask(&mut self, book_id: &str) {
+        self.book_id = book_id.to_string();
+        self.dir = crate::settings::get_str("downloadDir");
+        if self.dir.is_empty() {
+            self.dir = crate::settings::download_dir().to_string_lossy().to_string();
+        }
+        self.format = crate::settings::get_str("downloadFormat");
+        if self.format.is_empty() {
+            self.format = "txt".into();
+        }
+        self.remember = crate::settings::get_bool("downloadRememberDir", false);
+        self.open = true;
+    }
+
+    /// 返回 Some(提示文本) 表示已确认或取消
+    pub fn show(&mut self, ctx: &egui::Context, dark: bool) -> Option<String> {
+        if !self.open {
+            return None;
+        }
+        let p = palette(dark);
+        let mut result = None;
+        egui::Window::new("下载小说到本地")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .default_width(440.0)
+            .show(ctx, |ui| {
+                ui.label(RichText::new(format!("书号：{}", self.book_id)).size(13.0).color(p.text_secondary));
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    ui.label("保存格式");
+                    for f in ["txt", "md", "epub"] {
+                        if ui.selectable_label(self.format == f, f.to_uppercase()).clicked() {
+                            self.format = f.into();
+                        }
+                    }
+                });
+                ui.add_space(10.0);
+                ui.label("保存位置");
+                ui.add_sized([ui.available_width(), 34.0], egui::TextEdit::singleline(&mut self.dir));
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.add_sized([100.0, 30.0], egui::Button::new("打开目录")).clicked() {
+                        let d = if self.dir.trim().is_empty() {
+                            crate::settings::download_dir()
+                        } else {
+                            std::path::PathBuf::from(self.dir.trim())
+                        };
+                        let _ = std::fs::create_dir_all(&d);
+                        let _ = open::that(d);
+                    }
+                    ui.checkbox(&mut self.remember, "记住此目录，下次不再询问");
+                });
+                ui.add_space(14.0);
+                ui.horizontal(|ui| {
+                    if primary_button(ui, &p, "开始下载").clicked() {
+                        let dir = self.dir.trim().to_string();
+                        if self.remember {
+                            let _ = crate::settings::patch(json!({
+                                "downloadDir": dir,
+                                "downloadFormat": self.format,
+                                "downloadRememberDir": true,
+                            }));
+                        }
+                        let book = self.book_id.clone();
+                        let fmt = self.format.clone();
+                        let api = crate::api();
+                        crate::spawn_bg(async move {
+                            match crate::download::start(api, &book, &fmt, &dir, 0, 0).await {
+                                Ok(_) => crate::applog!("下载任务已创建：{book} ({fmt})"),
+                                Err(e) => crate::applog!("下载创建失败：{e}"),
+                            }
+                        });
+                        self.open = false;
+                        result = Some("已开始后台下载".into());
+                    }
+                    if ghost_button(ui, &p, "取消").clicked() {
+                        self.open = false;
+                        result = Some(String::new());
+                    }
+                });
+            });
+        result
     }
 }

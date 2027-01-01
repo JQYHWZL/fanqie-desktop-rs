@@ -131,7 +131,7 @@ impl BookPage {
                         action = Action::Toast("已加入书架".into());
                     }
                     if ghost_button(ui, &p, "下载到本地").clicked() {
-                        action = Action::Nav(Nav::Downloads);
+                        action = Action::Download(self.book_id.clone());
                     }
                 });
             });

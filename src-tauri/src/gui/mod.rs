@@ -10,7 +10,7 @@ use egui::{pos2, Align, Color32, CornerRadius, Frame, Label, Pos2, Rect, RichTex
 use common::CoverCache;
 use pages::home::{HomePage, SearchPage, ShelfPage};
 use pages::reading::{BookPage, DramaPage, ReaderPage};
-use pages::tools::{AgentPage, DownloadsPage, LoginModal, SettingsPage};
+use pages::tools::{AgentPage, DownloadPrompt, DownloadsPage, LoginModal, SettingsPage};
 use pages::Action;
 use theme::palette;
 
@@ -40,6 +40,7 @@ pub struct App {
     downloads: DownloadsPage,
     agent: AgentPage,
     settings: SettingsPage,
+    download_prompt: DownloadPrompt,
     login: LoginModal,
     login_open: bool,
     about_open: bool,
@@ -70,6 +71,7 @@ impl App {
             downloads: DownloadsPage::default(),
             agent: AgentPage::default(),
             settings: SettingsPage::default(),
+            download_prompt: DownloadPrompt::default(),
             login: LoginModal::default(),
             login_open: false,
             about_open: false,
@@ -108,6 +110,7 @@ impl App {
                 self.login.reset();
                 self.login_open = true;
             }
+            Action::Download(id) => self.download_prompt.ask(&id),
             Action::Toast(msg) => self.toast = Some((msg, now_secs() + 4.0)),
         }
     }
@@ -228,7 +231,7 @@ impl App {
                 }
                 foot.add_space(8.0);
                 foot.horizontal(|ui| {
-                    if ui.small_button("外观").clicked() {
+                    if ui.add_sized([58.0, 30.0], egui::Button::new("外观")).clicked() {
                         let next = match self.appearance.as_str() {
                             "system" => "light",
                             "light" => "dark",
@@ -236,10 +239,10 @@ impl App {
                         };
                         let _ = crate::store::save_appearance(next);
                     }
-                    if ui.small_button("关于").clicked() {
+                    if ui.add_sized([58.0, 30.0], egui::Button::new("关于")).clicked() {
                         self.about_open = true;
                     }
-                    if ui.small_button("日志").clicked() {
+                    if ui.add_sized([58.0, 30.0], egui::Button::new("日志")).clicked() {
                         let _ = open::that(crate::applog::dir());
                     }
                 });
@@ -342,8 +345,8 @@ impl eframe::App for App {
             ui.painter().rect_filled(ui.max_rect(), 0, p.bg_primary);
             let full = ui.max_rect();
             let content_rect = egui::Rect::from_min_max(
-                full.min + egui::vec2(32.0, 56.0),
-                full.max - egui::vec2(32.0, 24.0),
+                full.min + egui::vec2(28.0, 24.0),
+                full.max - egui::vec2(28.0, 20.0),
             );
             let mut content = ui.new_child(
                 egui::UiBuilder::new()
@@ -396,6 +399,12 @@ impl eframe::App for App {
 
         if !matches!(self.nav, Nav::DramaHome | Nav::Drama(_, _)) {
             DramaPage::hide_player(&mut self.media);
+        }
+
+        if let Some(msg) = self.download_prompt.show(ctx, self.dark) {
+            if !msg.is_empty() {
+                self.toast = Some((msg, now_secs() + 4.0));
+            }
         }
 
         let logged = self.login.show(ctx, self.dark, &mut self.login_open);
