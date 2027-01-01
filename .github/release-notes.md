@@ -11,6 +11,12 @@
 - **修复短剧播放失败**：`0xC00D36E6 (MF_E_ATTRIBUTENOTFOUND)` 根因是缺少 `MF_MEDIA_ENGINE_CALLBACK` 事件回调属性，已补齐 COM 回调，媒体引擎初始化日志确认为 `OK`。
 - **对外 MCP 服务**：支持 `--mcp` stdio 模式（供 Claude Desktop / WorkBuddy 等直接拉起）与设置页开启的本地 HTTP `http://127.0.0.1:<port>/mcp`（Streamable HTTP / JSON-RPC 2.0），暴露 10 个工具：`search_books`、`book_detail`、`book_chapters`、`read_chapter`、`get_bookshelf`、`add_to_bookshelf`、`download_novel`、`search_dramas`、`drama_episodes`、`login_status`。
 
+- **阅读器连续滚动与章节大字标题**：每章开头以大字显示「第 N 章 + 标题」；滚动模式将多章正文无缝拼接，滑到底自动续接下一章，不再一章一停。
+- **搜索持续加载**：放宽服务端 has_more 判定、移除 10 页上限，滑到底自动加载下一页，去重累积。
+- **Agent 修复**：本地对话现在写入历史并即时显示；支持回车发送（避开中文输入法候选回车）。
+- **外观直切**：侧边栏改为「☀ 白天 / ☾ 黑夜」一键切换，无歧义。
+- **短剧发现回退**：榜单为空时自动回退到热门搜索词，并提供分类标签（推荐 / 重生 / 逆袭 / 甜宠 / 都市 / 古装 / 悬疑 / 年代），不再空白。
+
 ### 直接覆盖安装（Windows）
 
 下载 `fanqie-desktop-2.2.0-win-x64.exe`（单文件，内嵌图标与全部资源），关闭旧版后直接覆盖原 exe 即可，书架、阅读进度、登录态、离线书自动沿用与合并。未做代码签名，SmartScreen 点「更多信息 → 仍要运行」。
