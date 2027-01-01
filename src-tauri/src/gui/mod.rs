@@ -5,7 +5,7 @@ pub mod media;
 pub mod pages;
 pub mod theme;
 
-use egui::{pos2, Align, Color32, CornerRadius, Frame, Label, Rect, RichText, Shape, SidePanel, Stroke, StrokeKind, Vec2};
+use egui::{pos2, Align, Color32, CornerRadius, Frame, Label, Pos2, Rect, RichText, Shape, SidePanel, Stroke, StrokeKind, Vec2};
 
 use common::CoverCache;
 use pages::home::{HomePage, SearchPage, ShelfPage};
@@ -148,7 +148,7 @@ impl App {
                         nav.add_space(10.0);
                     }
                     let active = std::mem::discriminant(&self.nav) == std::mem::discriminant(target);
-                    let (r, _) = nav.allocate_exact_size(Vec2::new(196.0, 38.0), egui::Sense::click());
+                    let (rect, r) = nav.allocate_exact_size(Vec2::new(196.0, 38.0), egui::Sense::click());
                     let bg = if active {
                         p.active_bg
                     } else if r.hovered() {
@@ -156,12 +156,12 @@ impl App {
                     } else {
                         Color32::TRANSPARENT
                     };
-                    nav.painter().rect_filled(r.rect, CornerRadius::same(8), bg);
+                    nav.painter().rect_filled(rect, CornerRadius::same(8), bg);
                     let fg = if active { p.text_primary } else { p.text_secondary };
-                    draw_nav_icon(nav.painter(), r.rect.min + Vec2::new(14.0, 11.0), *icon, fg);
+                    draw_nav_icon(nav.painter(), rect.min + Vec2::new(14.0, 11.0), *icon, fg);
                     nav.painter().text(
-                        pos2(r.rect.left() + 40.0, r.rect.center().y),
-                        Align::LEFT.center(),
+                        pos2(rect.left() + 40.0, rect.center().y),
+                        egui::Align2::LEFT_CENTER,
                         *name,
                         egui::FontId::proportional(14.0),
                         if active { p.text_primary } else { fg },
