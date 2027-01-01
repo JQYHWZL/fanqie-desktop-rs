@@ -237,70 +237,69 @@ impl ShelfPage {
         let cols = ((avail + 20.0) / 180.0).floor().max(1.0) as usize;
         let card_w = (avail - 20.0 * (cols - 1) as f32) / cols as f32;
         let cover_h = card_w * 4.0 / 3.0;
-        let mut grid = egui::Grid::new("shelf-grid")
+        let covers: &mut CoverCache = &mut *c.covers;
+        egui::Grid::new("shelf-grid")
             .num_columns(cols)
             .spacing(Vec2::new(20.0, 22.0))
-            ;
-
-        for item in &items {
-            let book = &item["book"];
-            let id = str_of(&book["id"]);
-            let title = str_of(&book["title"]);
-            let author = str_of(&book["author"]);
-            let cover = str_of(&book["cover"]);
-            let last = str_of(&item["lastReadChapterTitle"]);
-            let progress = item["progress"].as_f64().unwrap_or(0.0);
-            let tex = c.covers.get(ui.ctx(), &cover);
-            grid.show(ui, |ui| {
-                ui.allocate_ui_with_layout(
-                    Vec2::new(card_w, 0.0),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        let r = ui.allocate_response(Vec2::new(card_w, cover_h), egui::Sense::click());
-                        ui.painter().rect_filled(r.rect, egui::CornerRadius::same(8), p.bg_card);
-                        if let Some(t) = tex {
-                            egui::Image::from_texture((t.id(), Vec2::new(card_w, cover_h)))
-                                .fit_to_exact_size(Vec2::new(card_w, cover_h))
-                                .corner_radius(egui::CornerRadius::same(8))
-                                .paint_at(ui, r.rect);
-                        } else {
-                            ui.painter().text(
-                                r.rect.center(),
-                                egui::Align::Center,
-                                "番",
-                                egui::FontId::proportional(28.0),
-                                p.text_secondary,
-                            );
-                        }
-                        if r.clicked() {
-                            let last_id = str_of(&item["lastReadChapterId"]);
-                            action = Action::Nav(Nav::Reader(id.clone(), last_id));
-                        }
-                        ui.add_space(8.0);
-                        ui.set_width(card_w);
-                        ui.add(Label::new(RichText::new(&title).size(14.0).color(p.text_primary)).truncate());
-                        ui.add(Label::new(RichText::new(&author).size(12.0).color(p.text_secondary)).truncate());
-                        if !last.is_empty() {
-                            ui.add(Label::new(RichText::new(&last).size(11.0).color(p.text_secondary)).truncate());
-                        }
-                        if progress > 0.0 {
-                            ui.add(egui::ProgressBar::new((progress / 100.0).clamp(0.0, 1.0) as f32)
-                                .desired_width(card_w)
-                                .show_percentage());
-                        }
-                        ui.horizontal(|ui| {
-                            if ui.small_button("详情").clicked() {
-                                action = Action::Nav(Nav::Book(id.clone()));
+            .show(ui, |ui| {
+                for item in &items {
+                    let book = &item["book"];
+                    let id = str_of(&book["id"]);
+                    let title = str_of(&book["title"]);
+                    let author = str_of(&book["author"]);
+                    let cover = str_of(&book["cover"]);
+                    let last = str_of(&item["lastReadChapterTitle"]);
+                    let progress = item["progress"].as_f64().unwrap_or(0.0);
+                    let tex = covers.get(ui.ctx(), &cover);
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(card_w, 0.0),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            let r = ui.allocate_response(Vec2::new(card_w, cover_h), egui::Sense::click());
+                            ui.painter().rect_filled(r.rect, egui::CornerRadius::same(8), p.bg_card);
+                            if let Some(t) = tex {
+                                egui::Image::from_texture((t.id(), Vec2::new(card_w, cover_h)))
+                                    .fit_to_exact_size(Vec2::new(card_w, cover_h))
+                                    .corner_radius(egui::CornerRadius::same(8))
+                                    .paint_at(ui, r.rect);
+                            } else {
+                                ui.painter().text(
+                                    r.rect.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    "番",
+                                    egui::FontId::proportional(28.0),
+                                    p.text_secondary,
+                                );
                             }
-                            if ui.small_button("续读").clicked() {
+                            if r.clicked() {
                                 let last_id = str_of(&item["lastReadChapterId"]);
                                 action = Action::Nav(Nav::Reader(id.clone(), last_id));
                             }
-                        });
-                    },
-                );
+                            ui.add_space(8.0);
+                            ui.set_width(card_w);
+                            ui.add(Label::new(RichText::new(&title).size(14.0).color(p.text_primary)).truncate());
+                            ui.add(Label::new(RichText::new(&author).size(12.0).color(p.text_secondary)).truncate());
+                            if !last.is_empty() {
+                                ui.add(Label::new(RichText::new(&last).size(11.0).color(p.text_secondary)).truncate());
+                            }
+                            if progress > 0.0 {
+                                ui.add(egui::ProgressBar::new((progress / 100.0).clamp(0.0, 1.0) as f32)
+                                    .desired_width(card_w)
+                                    .show_percentage());
+                            }
+                            ui.horizontal(|ui| {
+                                if ui.small_button("详情").clicked() {
+                                    action = Action::Nav(Nav::Book(id.clone()));
+                                }
+                                if ui.small_button("续读").clicked() {
+                                    let last_id = str_of(&item["lastReadChapterId"]);
+                                    action = Action::Nav(Nav::Reader(id.clone(), last_id));
+                                }
+                            });
+                        },
+                    );
+                }
             });
-        }
         if let Action::None = action {
             crate::gui::pages::action_from_login(c.login_open)
         } else {
@@ -488,37 +487,38 @@ impl SearchPage {
             let cols = ((avail + 20.0) / 180.0).floor().max(1.0) as usize;
             let card_w = (avail - 20.0 * (cols - 1) as f32) / cols as f32;
             let cover_h = card_w * 4.0 / 3.0;
-            let mut grid = egui::Grid::new("drama-search-grid")
-                .num_columns(cols).spacing(Vec2::new(20.0, 22.0));
-            for d in &self.dramas {
-                let sid = first_id(d, &["id", "series_id"]);
-                let vid = first_id(d, &["firstVideoId", "vid", "video_id"]);
-                let title = str_of(&d["title"]);
-                let cover = str_of(&d["cover"]);
-                let tex = c.covers.get(ui.ctx(), &cover);
-                grid.show(ui, |ui| {
-                    ui.allocate_ui_with_layout(
-                        Vec2::new(card_w, 0.0),
-                        egui::Layout::top_down(egui::Align::Min),
-                        |ui| {
-                            let r = ui.allocate_response(Vec2::new(card_w, cover_h), egui::Sense::click());
-                            ui.painter().rect_filled(r.rect, egui::CornerRadius::same(8), p.bg_card);
-                            if let Some(t) = tex {
-                                egui::Image::from_texture((t.id(), Vec2::new(card_w, cover_h)))
-                                    .fit_to_exact_size(Vec2::new(card_w, cover_h))
-                                    .corner_radius(egui::CornerRadius::same(8))
-                                    .paint_at(ui, r.rect);
-                            }
-                            if r.clicked() {
-                                action = Action::Nav(Nav::Drama(sid.clone(), vid.clone()));
-                            }
-                            ui.add_space(8.0);
-                            ui.set_width(card_w);
-                            ui.add(Label::new(RichText::new(&title).size(14.0).color(p.text_primary)).truncate());
-                        },
-                    );
+            let covers: &mut CoverCache = &mut *c.covers;
+            egui::Grid::new("drama-search-grid")
+                .num_columns(cols).spacing(Vec2::new(20.0, 22.0))
+                .show(ui, |ui| {
+                    for d in &self.dramas {
+                        let sid = first_id(d, &["id", "series_id"]);
+                        let vid = first_id(d, &["firstVideoId", "vid", "video_id"]);
+                        let title = str_of(&d["title"]);
+                        let cover = str_of(&d["cover"]);
+                        let tex = covers.get(ui.ctx(), &cover);
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(card_w, 0.0),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                let r = ui.allocate_response(Vec2::new(card_w, cover_h), egui::Sense::click());
+                                ui.painter().rect_filled(r.rect, egui::CornerRadius::same(8), p.bg_card);
+                                if let Some(t) = tex {
+                                    egui::Image::from_texture((t.id(), Vec2::new(card_w, cover_h)))
+                                        .fit_to_exact_size(Vec2::new(card_w, cover_h))
+                                        .corner_radius(egui::CornerRadius::same(8))
+                                        .paint_at(ui, r.rect);
+                                }
+                                if r.clicked() {
+                                    action = Action::Nav(Nav::Drama(sid.clone(), vid.clone()));
+                                }
+                                ui.add_space(8.0);
+                                ui.set_width(card_w);
+                                ui.add(Label::new(RichText::new(&title).size(14.0).color(p.text_primary)).truncate());
+                            },
+                        );
+                    }
                 });
-            }
             if self.has_more && !self.loading {
                 ui.add_space(14.0);
                 if primary_button(ui, &p, "加载更多短剧").clicked() {

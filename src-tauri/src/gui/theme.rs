@@ -77,7 +77,9 @@ pub fn install_fonts(ctx: &Context) {
     ];
     for path in candidates {
         if let Ok(bytes) = std::fs::read(path) {
-            if let Ok(_) = std::panic::catch_unwind(|| FontData::from_owned(bytes.clone()).into::<std::sync::Arc<FontData>>()) {
+            if let Ok(_) = std::panic::catch_unwind(|| {
+                let _: std::sync::Arc<FontData> = FontData::from_owned(bytes.clone()).into();
+            }) {
                 fonts.font_data.insert("CJK".to_owned(), FontData::from_owned(bytes).into());
                 if let Some(p) = fonts.families.get_mut(&FontFamily::Proportional) {
                     p.insert(0, "CJK".to_owned());

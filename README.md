@@ -1,12 +1,21 @@
-# 番茄小说桌面版 · Rust 重写替代版
+# 番茄小说桌面版 · 纯 Rust 原生重写替代版
 
-从 [MoYiC6/fanqie-desktop](https://github.com/MoYiC6/fanqie-desktop) fork 并重写的应用层，保留并复用原项目已验证的 Rust 协议/签名/解密核心（`appapi`、`appsign`、`hgsign`、`cenc`、`crypto`、`hongguo`、`chapters`、`account`、`offline` 等），**移除 React / TypeScript / Node / Vite**，界面全部由 Rust 渲染，前端只剩一层约 200 行的 IPC 桥。整套项目只需要 Rust 工具链，**由 GitHub Actions 云端构建**。
+从 [MoYiC6/fanqie-desktop](https://github.com/MoYiC6/fanqie-desktop) fork 并彻底重写：**移除 Tauri / WebView2 / Chromium / Node / React / Vite**，界面改为 `eframe + egui` 纯 Rust 原生绘制，短剧使用 Windows 原生 `IMFMediaEngine` 播放。复用原项目已验证的 Rust 协议/签名/解密核心（`appapi`、`appsign`、`hgsign`、`cenc`、`crypto`、`hongguo`、`chapters`、`account`、`offline` 等）。整套项目只需要 Rust 工具链，由 GitHub Actions 云端构建。
+
+## 为什么内存占用更低
+
+| 组成 | 原版 / 上一版 | 本版 |
+| --- | --- | --- |
+| 界面渲染 | WebView2（Chromium 内核）+ React | egui + OpenGL（纯 Rust，无浏览器进程） |
+| 短剧播放 | `drama://` 自定义协议 + WebView `<video>` | `127.0.0.1` CENC 解密代理 + 系统 `IMFMediaEngine` 子窗口 |
+| 进程模型 | 主进程 + 多个 `msedgewebview2.exe` | 单进程（4 条异步 IO 线程） |
+| 运行时依赖 | WebView2 运行时、前端 JS/CSS | 仅系统 OpenGL 与 Media Foundation |
 
 ## 直接替换原软件
 
-1. 从 [Releases](../../releases) 或 [Actions](../../actions) 下载 `fanqie-desktop-*-win-x64.exe`（单文件便携版，已内嵌全部界面资源）。
-2. 关闭原番茄小说客户端，把该 exe 改名/覆盖到原程序位置后直接启动；也可以运行 `fanqie-desktop-*-win-x64-setup.exe` 安装。
-3. 应用仍使用同一 Tauri identifier `com.fanqie.desktop`，数据目录不变：
+1. 从 [Releases](../../releases) 下载 `fanqie-desktop-2.1.0-win-x64.exe`（单文件，内嵌图标与全部资源）。
+2. 关闭原番茄小说客户端，把该 exe 直接覆盖到原程序位置（如 `E:\番茄小说\fanqie-desktop.exe`）后双击启动。
+3. 应用沿用同一数据目录，原数据原地承接：
    - Windows：`%APPDATA%\com.fanqie.desktop\data`
    - macOS：`~/Library/Application Support/com.fanqie.desktop/data`
    - Linux：`~/.local/share/com.fanqie.desktop/data`
@@ -16,32 +25,29 @@
 
 | 原版问题 | 本版处理 |
 | --- | --- |
-| 短剧只能播弹幕、画面出不来 | 原版依赖 WebView 自定义协议 `drama://` 解密输出，Windows WebView2 的 Range/CORS 不稳定。本版在 `127.0.0.1` 随机端口启动标准 HTTP/1.1 解密代理（`drama_proxy.rs`），复用原 CENC 解密与 Range 分片逻辑，交给 `<video>` 直接播放，支持清晰度、倍速、选集、连播与弹幕。 |
-| 搜索只能出前 10 本 | 原版 `search_books` 写死 `offset=0&count=10` 且命令忽略 `page`。本版 `appapi.rs` + `search.rs` 支持 `offset/count/search_id/passback` 游标分页，按关键词缓存会话、去重累积，界面提供「加载更多」，可在设置调整每页条数与最大页数；短剧搜索同样支持翻页。 |
+| 短剧只能播弹幕、画面出不来 | 在 `127.0.0.1` 随机端口起标准 HTTP/1.1 CENC 解密代理（`drama_proxy.rs` + `hongguo.rs`），交给 Windows 原生 `IMFMediaEngine` 在窗口内子 HWND 渲染，画面与系统音频均由硬件/系统解码；支持清晰度、倍速、音量、选集、连播与弹幕。 |
+| 搜索只能出前 10 本、无法加载更多 | 原版 `search_books` 写死 `offset=0&count=10`。本版支持 `offset/count/search_id/passback` 游标分页，按关键词缓存会话、去重累积，界面提供「加载更多」，可在设置调整每页条数；短剧搜索同样支持翻页。 |
 | 「新上架 / 发现好书」空白且无提示 | `gate.rs` + `rank.rs` 把空 `cell_data`、登录错误码/文案统一识别为结构化 `requiresLogin`，界面直接显示「需要登录番茄账号」和扫码登录入口，不再静默空白。 |
-| 没有直接下载本地小说 | `download.rs` 支持整本或指定章节区间导出为 **TXT / Markdown / EPUB**（含自研最小 ZIP/EPUB 打包），保存到可配置目录，后台任务带进度与取消；拒绝写入网页试读残章；也可在书籍详情页一键下载。 |
-| 没有 Agent | `agent.rs` 把搜索、详情、目录、读正文、书架、加书架、下载小说、搜短剧、查登录/数据目录等暴露为 OpenAI 兼容工具；设置里填入兼容 API Key（OpenAI / DeepSeek / 通义 / Ollama 等）即可多步工具调用；**不配置 Key 也有内置本地意图 Agent**，开箱即用。 |
-| 不知道数据存在哪、没有设置 | 侧边栏常驻显示数据目录，设置页展示数据目录、迁移报告、下载目录、登录状态、Agent 模型配置、阅读字号、外观与老板键，并提供打开按钮。 |
+| 没有直接下载本地小说 | `download.rs` 支持整本或指定章节区间导出为 **TXT / Markdown / EPUB**（含自研最小 ZIP/EPUB 打包），后台任务带进度与取消；拒绝写入网页试读残章。 |
+| 没有 Agent | `agent.rs` 暴露搜索、详情、目录、读正文、书架、加书架、下载小说、搜短剧、查登录/数据目录等 10 个工具；配置 OpenAI 兼容 API Key 后多步工具调用；**不配置 Key 也有内置本地意图 Agent**，开箱即用。 |
+| 不知道数据存在哪、没有设置 | 侧边栏常驻显示数据目录，设置页展示数据目录、迁移报告、下载目录、登录状态、Agent 配置、阅读字号、外观与打开目录/日志按钮。 |
 
 ## 功能
 
-- 书架（本地 + 云同步）、书籍详情、章节目录、阅读器（字号调节、漫画图片章节、网页试读提示）
-- 发现好书榜单、书城频道（经典 / 知识 / 听书 / 新上架 / 漫画）、搜索（小说 + 短剧）
-- 红果短剧（本地解密播放、弹幕、清晰度、倍速、选集、自动连播）
-- 本地整本导出（TXT / MD / EPUB）+ 原版离线缓存命令兼容
+- 书架（本地 + 云同步）、书籍详情、章节目录、阅读器（字号调节、网页试读提示）
+- 榜单与书城频道（经典 / 知识 / 听书 / 漫画 / 新上架 / 发现好书）、搜索（小说 + 短剧）
+- 红果短剧（原生解密播放、弹幕、清晰度、倍速、选集、自动连播）
+- 本地整本导出（TXT / MD / EPUB）+ 原版离线缓存兼容
 - 内置 Agent（本地意图引擎 + OpenAI 兼容 function calling）
-- 番茄账号扫码登录、登录门禁提示、老板键 `Alt+Q`、明暗主题
-- 保留部分原版 IPC 命令名（`api_search` / `api_book_detail` / `api_chapters` / `api_chapter_content` / `offline_start` 等）便于平滑过渡
+- 番茄账号扫码登录、登录门禁提示、明暗主题
 
 ## 云端构建
 
 本项目**不需要本地 Rust / Node 环境**。推送代码或 tag `v*` 会触发 `.github/workflows/build.yml`：
 
-- `check`：在 Windows 上执行 `cargo check --all-targets` 与 `cargo test --lib`
-- `build`：在 Windows / macOS / Linux 云端安装 `tauri-cli` 并打包
-- Windows 产物包含可直接覆盖的独立 `fanqie-desktop-*-win-x64.exe` 与 NSIS 安装包；打 tag 时自动创建 Release
-
-本地若有 Rust 工具链，也可执行 `cargo tauri build --manifest-path src-tauri/Cargo.toml` 复现。
+- `check`：在 Windows 上执行无浏览器依赖校验、`cargo check --all-targets` 与 `cargo test --lib`
+- `build`：在 Windows / macOS / Linux 云端执行 `cargo build --release`，并校验 Windows exe 不含 `WebView2Loader.dll`
+- Windows 产物为可直接覆盖的独立 `fanqie-desktop-*-win-x64.exe`；打 tag 时自动创建 Release
 
 ## 数据文件说明
 

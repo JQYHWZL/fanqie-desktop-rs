@@ -190,61 +190,59 @@ pub fn book_grid(
     let card_w = (avail - 20.0 * (cols - 1) as f32) / cols as f32;
     let cover_h = card_w * 4.0 / 3.0;
 
-    let mut grid = egui::Grid::new("book-grid")
+    egui::Grid::new("book-grid")
         .num_columns(cols)
         .spacing(Vec2::new(20.0, 22.0))
-        ;
-
-    for b in books.iter() {
-        let id = str_of(&b["id"]);
-        let title = str_of(&b["title"]);
-        let author = str_of(&b["author"]);
-        let cover = str_of(&b["cover"]);
-        grid.show(ui, |ui| {
-            ui.allocate_ui_with_layout(
-                Vec2::new(card_w, 0.0),
-                Layout::top_down(Align::Min),
-                |ui| {
-                    let tex = covers.get(ctx, &cover);
-                    let cover_rect = ui.allocate_response(Vec2::new(card_w, cover_h), egui::Sense::click());
-                    let painter = ui.painter();
-                    painter.rect_filled(cover_rect.rect, CornerRadius::same(8), p.bg_card);
-                    if let Some(t) = tex {
-                        egui::Image::from_texture((t.id(), Vec2::new(card_w, cover_h)))
-                            .fit_to_exact_size(Vec2::new(card_w, cover_h))
-                            .corner_radius(CornerRadius::same(8))
-                            .paint_at(ui, cover_rect.rect);
-                    } else {
-                        painter.text(
-                            cover_rect.rect.center(),
-                            Align::Center,
-                            "番",
-                            egui::FontId::proportional(28.0),
-                            p.text_secondary,
+        .show(ui, |ui| {
+            for b in books.iter() {
+                let id = str_of(&b["id"]);
+                let title = str_of(&b["title"]);
+                let author = str_of(&b["author"]);
+                let cover = str_of(&b["cover"]);
+                ui.allocate_ui_with_layout(
+                    Vec2::new(card_w, 0.0),
+                    Layout::top_down(Align::Min),
+                    |ui| {
+                        let tex = covers.get(ctx, &cover);
+                        let cover_rect = ui.allocate_response(Vec2::new(card_w, cover_h), egui::Sense::click());
+                        let painter = ui.painter();
+                        painter.rect_filled(cover_rect.rect, CornerRadius::same(8), p.bg_card);
+                        if let Some(t) = tex {
+                            egui::Image::from_texture((t.id(), Vec2::new(card_w, cover_h)))
+                                .fit_to_exact_size(Vec2::new(card_w, cover_h))
+                                .corner_radius(CornerRadius::same(8))
+                                .paint_at(ui, cover_rect.rect);
+                        } else {
+                            painter.text(
+                                cover_rect.rect.center(),
+                                egui::Align2::CENTER_CENTER,
+                                "番",
+                                egui::FontId::proportional(28.0),
+                                p.text_secondary,
+                            );
+                        }
+                        if cover_rect.clicked() && !id.is_empty() {
+                            *on_open = Some(id.clone());
+                        }
+                        ui.add_space(8.0);
+                        ui.set_width(card_w);
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&title).size(14.0).color(p.text_primary),
+                            )
+                            .truncate(),
                         );
-                    }
-                    if cover_rect.clicked() && !id.is_empty() {
-                        *on_open = Some(id.clone());
-                    }
-                    ui.add_space(8.0);
-                    ui.set_width(card_w);
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(&title).size(14.0).color(p.text_primary),
-                        )
-                        .truncate(),
-                    );
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(&author).size(12.0).color(p.text_secondary),
-                        )
-                        .truncate(),
-                    );
-                    if cover_rect.hovered() && !id.is_empty() && ui.small_button("下载").clicked() {
-                        *on_download = Some(id.clone());
-                    }
-                },
-            );
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&author).size(12.0).color(p.text_secondary),
+                            )
+                            .truncate(),
+                        );
+                        if cover_rect.hovered() && !id.is_empty() && ui.small_button("下载").clicked() {
+                            *on_download = Some(id.clone());
+                        }
+                    },
+                );
+            }
         });
-    }
 }

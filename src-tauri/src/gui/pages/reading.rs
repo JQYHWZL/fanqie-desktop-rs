@@ -518,10 +518,10 @@ impl DramaPage {
         let series_res = self.load_series();
         let play_res = self.load_play();
 
-        if let Some(Err(e)) = series_res {
+        if let Some(Err(ref e)) = series_res {
             ui.label(RichText::new(format!("剧集加载失败：{e}")).color(p.danger));
         }
-        let episodes = if let Some(Ok(v)) = series_res {
+        let episodes = if let Some(Ok(ref v)) = series_res {
             ui.label(RichText::new(str_of(&v["title"])).size(16.0).strong());
             ui.add_space(8.0);
             v["episodes"].as_array().cloned().unwrap_or_default()
@@ -530,7 +530,7 @@ impl DramaPage {
         };
 
         let mut streams = Vec::new();
-        if let Some(Ok(v)) = play_res {
+        if let Some(Ok(ref v)) = play_res {
             streams = v["streams"].as_array().cloned().unwrap_or_default();
             if self.quality.is_empty() {
                 self.quality = str_of(&streams[0]["definition"]);
@@ -555,7 +555,7 @@ impl DramaPage {
                 }
                 self.load_danmaku();
             }
-        } else if let Some(Err(e)) = play_res {
+        } else if let Some(Err(ref e)) = play_res {
             ui.label(RichText::new(format!("播放源加载失败：{e}")).color(p.danger));
         }
 
