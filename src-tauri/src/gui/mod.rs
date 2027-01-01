@@ -5,7 +5,7 @@ pub mod media;
 pub mod pages;
 pub mod theme;
 
-use egui::{Align, CornerRadius, Label, RichText, SidePanel};
+use egui::{pos2, Align, Color32, CornerRadius, Frame, Label, Rect, RichText, Shape, SidePanel, Stroke, StrokeKind, Vec2};
 
 use common::CoverCache;
 use pages::home::{HomePage, SearchPage, ShelfPage};
@@ -113,113 +113,192 @@ impl App {
         SidePanel::left("sidebar")
             .exact_width(220.0)
             .resizable(false)
+            .frame(Frame::NONE)
             .show(ctx, |ui| {
-                ui.painter().rect_filled(ui.max_rect(), 0, p.bg_secondary);
+                let panel = ui.max_rect();
+                ui.painter().rect_filled(panel, 0, p.bg_secondary);
                 ui.painter().line_segment(
-                    [ui.max_rect().right_top(), ui.max_rect().right_bottom()],
-                    egui::Stroke::new(1.0, p.border),
+                    [panel.right_top(), panel.right_bottom()],
+                    Stroke::new(1.0, p.border),
                 );
-                ui.add_space(60.0);
-                ui.vertical(|ui| {
-                    ui.set_width(220.0 - 24.0);
-                    let items = [
-                        ("⌂", "发现", Nav::Home),
-                        ("⌕", "搜索", Nav::Search),
-                        ("▤", "书架", Nav::Shelf),
-                        ("▶", "短剧", Nav::DramaHome),
-                    ];
-                    for (icon, name, target) in items {
-                        ui.add_space(2.0);
-                        let active = std::mem::discriminant(&self.nav) == std::mem::discriminant(&target);
-                        let btn = ui.add_sized(
-                            [196.0, 38.0],
-                            egui::Button::new(RichText::new(format!("{icon}   {name}")).size(14.0))
-                                .fill(if active { p.active_bg } else { egui::Color32::TRANSPARENT })
-                                .stroke(egui::Stroke::NONE)
-                                .corner_radius(CornerRadius::same(8)),
-                        );
-                        if btn.clicked() {
-                            self.go(target);
-                        }
+
+                // 与原版 .sidebar-nav 完全一致：padding 60px 12px 12px
+                let nav_rect = Rect::from_min_max(
+                    pos2(panel.left() + 12.0, panel.top() + 60.0),
+                    pos2(panel.right() - 12.0, panel.bottom() - 150.0),
+                );
+                let mut nav = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(nav_rect)
+                        .layout(egui::Layout::top_down(Align::LEFT)),
+                );
+                let items = [
+                    (0u8, "发现", Nav::Home),
+                    (1, "搜索", Nav::Search),
+                    (2, "书架", Nav::Shelf),
+                    (3, "短剧", Nav::DramaHome),
+                    (4, "本地下载", Nav::Downloads),
+                    (5, "Agent", Nav::Agent),
+                    (6, "设置", Nav::Settings),
+                ];
+                for (i, (icon, name, target)) in items.iter().enumerate() {
+                    if i == 4 {
+                        nav.add_space(10.0);
+                        nav.separator();
+                        nav.add_space(10.0);
                     }
-                    ui.add_space(10.0);
-                    ui.separator();
-                    ui.add_space(10.0);
-                    for (icon, name, target) in [
-                        ("↓", "本地下载", Nav::Downloads),
-                        ("✦", "Agent", Nav::Agent),
-                        ("⚙", "设置", Nav::Settings),
-                    ] {
-                        ui.add_space(2.0);
-                        let active = std::mem::discriminant(&self.nav) == std::mem::discriminant(&target);
-                        let btn = ui.add_sized(
-                            [196.0, 38.0],
-                            egui::Button::new(RichText::new(format!("{icon}   {name}")).size(14.0))
-                                .fill(if active { p.active_bg } else { egui::Color32::TRANSPARENT })
-                                .stroke(egui::Stroke::NONE)
-                                .corner_radius(CornerRadius::same(8)),
-                        );
-                        if btn.clicked() {
-                            self.go(target);
-                        }
-                    }
-                });
-                ui.with_layout(egui::Layout::bottom_up(Align::LEFT), |ui| {
-                    ui.set_width(196.0);
-                    ui.add_space(14.0);
-                    let logged = crate::gate::logged_in();
-                    let name = if logged {
-                        crate::runtime_block_on(crate::account::get_user())["name"]
-                            .as_str()
-                            .unwrap_or("已登录")
-                            .to_string()
+                    let active = std::mem::discriminant(&self.nav) == std::mem::discriminant(target);
+                    let (r, _) = nav.allocate_exact_size(Vec2::new(196.0, 38.0), egui::Sense::click());
+                    let bg = if active {
+                        p.active_bg
+                    } else if r.hovered() {
+                        p.hover_bg
                     } else {
-                        "登录番茄账号".to_string()
+                        Color32::TRANSPARENT
                     };
-                    if ui.add_sized(
-                        [196.0, 38.0],
-                        egui::Button::new(RichText::new(format!("◉   {name}")).size(13.0))
-                            .fill(p.bg_card)
-                            .stroke(egui::Stroke::new(1.0, p.border))
-                            .corner_radius(CornerRadius::same(8)),
-                    ).clicked() {
-                        if logged {
-                            self.go(Nav::Settings);
-                        } else {
-                            self.login.reset();
-                            self.login_open = true;
-                        }
-                    }
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if ui.small_button("外观").clicked() {
-                            let next = match self.appearance.as_str() {
-                                "system" => "light",
-                                "light" => "dark",
-                                _ => "system",
-                            };
-                            let _ = crate::store::save_appearance(next);
-                        }
-                        if ui.small_button("关于").clicked() {
-                            self.about_open = true;
-                        }
-                        if ui.small_button("日志").clicked() {
-                            let _ = open::that(crate::applog::dir());
-                        }
-                    });
-                    ui.add_space(8.0);
-                    ui.label(RichText::new("数据目录").size(11.0).color(p.text_secondary));
-                    ui.add(
-                        Label::new(
-                            RichText::new(crate::util::data_dir().to_string_lossy())
-                                .size(10.0)
-                                .color(p.text_secondary),
-                        )
-                        .truncate(),
+                    nav.painter().rect_filled(r.rect, CornerRadius::same(8), bg);
+                    let fg = if active { p.text_primary } else { p.text_secondary };
+                    draw_nav_icon(nav.painter(), r.rect.min + Vec2::new(14.0, 11.0), *icon, fg);
+                    nav.painter().text(
+                        pos2(r.rect.left() + 40.0, r.rect.center().y),
+                        Align::LEFT.center(),
+                        *name,
+                        egui::FontId::proportional(14.0),
+                        if active { p.text_primary } else { fg },
                     );
-                    ui.add_space(8.0);
+                    if r.clicked() {
+                        self.go(target.clone());
+                    }
+                }
+
+                // 底部账号区：固定高度，绝不挤压导航
+                let bottom_rect = Rect::from_min_max(
+                    pos2(panel.left() + 12.0, panel.bottom() - 140.0),
+                    pos2(panel.right() - 12.0, panel.bottom() - 12.0),
+                );
+                let mut foot = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(bottom_rect)
+                        .layout(egui::Layout::top_down(Align::LEFT)),
+                );
+                let logged = crate::gate::logged_in();
+                let name = if logged {
+                    crate::runtime_block_on(crate::account::get_user())["name"]
+                        .as_str()
+                        .unwrap_or("已登录")
+                        .to_string()
+                } else {
+                    "登录番茄账号".to_string()
+                };
+                let account_text = format!("◉  {name}");
+                if foot
+                    .add_sized(
+                        [196.0, 36.0],
+                        egui::Button::new(RichText::new(&account_text).size(13.0))
+                            .fill(p.bg_card)
+                            .stroke(Stroke::new(1.0, p.border))
+                            .corner_radius(CornerRadius::same(8)),
+                    )
+                    .clicked()
+                {
+                    if logged {
+                        self.go(Nav::Settings);
+                    } else {
+                        self.login.reset();
+                        self.login_open = true;
+                    }
+                }
+                foot.add_space(8.0);
+                foot.horizontal(|ui| {
+                    if ui.small_button("外观").clicked() {
+                        let next = match self.appearance.as_str() {
+                            "system" => "light",
+                            "light" => "dark",
+                            _ => "system",
+                        };
+                        let _ = crate::store::save_appearance(next);
+                    }
+                    if ui.small_button("关于").clicked() {
+                        self.about_open = true;
+                    }
+                    if ui.small_button("日志").clicked() {
+                        let _ = open::that(crate::applog::dir());
+                    }
                 });
+                foot.add_space(6.0);
+                foot.label(RichText::new("数据目录").size(11.0).color(p.text_secondary));
+                foot.add(
+                    Label::new(
+                        RichText::new(crate::util::data_dir().to_string_lossy())
+                            .size(10.0)
+                            .color(p.text_secondary),
+                    )
+                    .truncate(),
+                );
             });
+    }
+}
+
+/// 用矢量线条绘制线性导航图标，避免生僻字符缺字形变成方框
+fn draw_nav_icon(painter: &egui::Painter, origin: Pos2, kind: u8, color: Color32) {
+    let c = origin + Vec2::new(7.0, 7.0);
+    let stroke = Stroke::new(1.4, color);
+    match kind {
+        0 => {
+            painter.line_segment([pos2(c.x - 6.0, c.y - 1.0), pos2(c.x, c.y - 6.0)], stroke);
+            painter.line_segment([pos2(c.x, c.y - 6.0), pos2(c.x + 6.0, c.y - 1.0)], stroke);
+            painter.rect_stroke(
+                Rect::from_min_max(pos2(c.x - 4.5, c.y - 1.0), pos2(c.x + 4.5, c.y + 6.0)),
+                CornerRadius::same(1),
+                stroke,
+                StrokeKind::Inside,
+            );
+        }
+        1 => {
+            painter.circle_stroke(pos2(c.x - 1.5, c.y - 1.5), 4.5, stroke);
+            painter.line_segment([pos2(c.x + 1.8, c.y + 1.8), pos2(c.x + 6.0, c.y + 6.0)], stroke);
+        }
+        2 => {
+            painter.rect_stroke(
+                Rect::from_min_max(pos2(c.x - 6.0, c.y - 5.0), pos2(c.x - 1.0, c.y + 5.0)),
+                CornerRadius::same(1),
+                stroke,
+                StrokeKind::Inside,
+            );
+            painter.rect_stroke(
+                Rect::from_min_max(pos2(c.x + 1.0, c.y - 5.0), pos2(c.x + 6.0, c.y + 5.0)),
+                CornerRadius::same(1),
+                stroke,
+                StrokeKind::Inside,
+            );
+        }
+        3 => {
+            painter.add(Shape::convex_polygon(
+                vec![pos2(c.x - 4.0, c.y - 5.0), pos2(c.x - 4.0, c.y + 5.0), pos2(c.x + 5.0, c.y)],
+                color,
+                Stroke::NONE,
+            ));
+        }
+        4 => {
+            painter.line_segment([pos2(c.x, c.y - 5.0), pos2(c.x, c.y + 3.0)], stroke);
+            painter.line_segment([pos2(c.x - 3.5, c.y), pos2(c.x, c.y + 3.5)], stroke);
+            painter.line_segment([pos2(c.x + 3.5, c.y), pos2(c.x, c.y + 3.5)], stroke);
+            painter.line_segment([pos2(c.x - 5.0, c.y + 6.0), pos2(c.x + 5.0, c.y + 6.0)], stroke);
+        }
+        5 => {
+            painter.circle_stroke(c, 4.5, stroke);
+            painter.circle_filled(c, 1.5, color);
+            for d in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                painter.line_segment(
+                    [c + Vec2::new(d.0 * 3.5, d.1 * 3.5), c + Vec2::new(d.0 * 6.5, d.1 * 6.5)],
+                    stroke,
+                );
+            }
+        }
+        _ => {
+            painter.circle_stroke(c, 4.5, stroke);
+            painter.circle_filled(c, 1.5, color);
+        }
     }
 }
 
@@ -235,7 +314,7 @@ impl eframe::App for App {
 
         self.sidebar(ctx);
 
-        egui::CentralPanel::default().show(ctx, |ui| {
+        egui::CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
             ui.painter().rect_filled(ui.max_rect(), 0, p.bg_primary);
             let full = ui.max_rect();
             let content_rect = egui::Rect::from_min_max(
@@ -355,13 +434,31 @@ fn load_icon() -> egui::IconData {
     }
 }
 
+fn center_position() -> Option<[f32; 2]> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
+        let w = unsafe { GetSystemMetrics(SM_CXSCREEN) } as f32;
+        let h = unsafe { GetSystemMetrics(SM_CYSCREEN) } as f32;
+        Some([((w - 1240.0) / 2.0).max(0.0), ((h - 820.0) / 2.0).max(0.0)])
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
 pub fn run() {
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("番茄小说")
+        .with_inner_size([1240.0, 820.0])
+        .with_min_inner_size([820.0, 600.0])
+        .with_icon(load_icon());
+    if let Some(pos) = center_position() {
+        viewport = viewport.with_position(pos);
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("番茄小说")
-            .with_inner_size([1240.0, 820.0])
-            .with_min_inner_size([820.0, 600.0])
-            .with_icon(load_icon()),
+        viewport,
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };

@@ -127,6 +127,6 @@ pub fn apply_style(ctx: &Context, dark: bool) {
     style.visuals = v;
     style.spacing.item_spacing = egui::vec2(8.0, 8.0);
     style.spacing.window_margin = egui::Margin::same(16);
-    style.spacing.button_padding = egui::vec2(12.0, 7.0);
+    style.spacing.button_padding = egui::vec2(14.0, 8.0);
     ctx.set_style(style);
 }

@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::{mpsc, Arc, Mutex};
 
-use egui::{Align, Color32, Context, CornerRadius, Layout, Response, RichText, Ui, Vec2};
+use egui::{Align, Color32, Context, CornerRadius, Layout, Response, RichText, Stroke, StrokeKind, Ui, Vec2};
 use serde_json::Value;
 
 use crate::gui::theme::{palette, Palette};
@@ -149,7 +149,7 @@ pub fn section_title(ui: &mut Ui, p: &Palette, title: &str) {
 
 pub fn page_title(ui: &mut Ui, p: &Palette, title: &str) {
     ui.label(RichText::new(title).size(20.0).strong().color(p.text_primary));
-    ui.add_space(14.0);
+    ui.add_space(20.0);
 }
 
 pub fn muted(ui: &mut Ui, p: &Palette, text: &str) {
@@ -213,12 +213,11 @@ pub fn book_grid(
                                 .corner_radius(CornerRadius::same(8))
                                 .paint_at(ui, cover_rect.rect);
                         } else {
-                            painter.text(
-                                cover_rect.rect.center(),
-                                egui::Align2::CENTER_CENTER,
-                                "番",
-                                egui::FontId::proportional(28.0),
-                                p.text_secondary,
+                            painter.rect_stroke(
+                                cover_rect.rect,
+                                CornerRadius::same(8),
+                                Stroke::new(1.0, p.border),
+                                StrokeKind::Inside,
                             );
                         }
                         if cover_rect.clicked() && !id.is_empty() {

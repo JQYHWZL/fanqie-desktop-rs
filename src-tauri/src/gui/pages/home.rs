@@ -199,26 +199,29 @@ impl ShelfPage {
                 self.syncing = true;
                 self.cloud.reset();
             }
-            if let Some(res) = self.cloud.poll(|| async move { crate::account::get_cloud_shelf().await }) {
-                self.syncing = false;
-                match res {
-                    Ok(list) => {
-                        let mut n = 0;
-                        for item in list.as_array().into_iter().flatten() {
-                            let id = str_of(&item["book"]["id"]);
-                            if !id.is_empty() {
-                                let _ = crate::store::add_to_bookshelf(item.clone());
-                                n += 1;
+            // 只在用户主动点击「同步云书架」后才请求，避免启动时误弹登录窗
+            if self.syncing {
+                if let Some(res) = self.cloud.poll(|| async move { crate::account::get_cloud_shelf().await }) {
+                    self.syncing = false;
+                    match res {
+                        Ok(list) => {
+                            let mut n = 0;
+                            for item in list.as_array().into_iter().flatten() {
+                                let id = str_of(&item["book"]["id"]);
+                                if !id.is_empty() {
+                                    let _ = crate::store::add_to_bookshelf(item.clone());
+                                    n += 1;
+                                }
                             }
+                            action = Action::Toast(format!("已同步 {n} 本云书架书籍"));
                         }
-                        action = Action::Toast(format!("已同步 {n} 本云书架书籍"));
-                    }
-                    Err(e) => {
-                        let gate = crate::gate::classify_error("云书架", &e);
-                        if let crate::gate::Gate::LoginRequired { .. } = gate {
-                            *c.login_open = true;
-                        } else {
-                            action = Action::Toast(format!("同步失败：{e}"));
+                        Err(e) => {
+                            let gate = crate::gate::classify_error("云书架", &e);
+                            if let crate::gate::Gate::LoginRequired { .. } = gate {
+                                *c.login_open = true;
+                            } else {
+                                action = Action::Toast(format!("同步失败：{e}"));
+                            }
                         }
                     }
                 }
@@ -263,12 +266,11 @@ impl ShelfPage {
                                     .corner_radius(egui::CornerRadius::same(8))
                                     .paint_at(ui, r.rect);
                             } else {
-                                ui.painter().text(
-                                    r.rect.center(),
-                                    egui::Align2::CENTER_CENTER,
-                                    "番",
-                                    egui::FontId::proportional(28.0),
-                                    p.text_secondary,
+                                ui.painter().rect_stroke(
+                                    r.rect,
+                                    egui::CornerRadius::same(8),
+                                    egui::Stroke::new(1.0, p.border),
+                                    egui::StrokeKind::Inside,
                                 );
                             }
                             if r.clicked() {
@@ -282,10 +284,12 @@ impl ShelfPage {
                             if !last.is_empty() {
                                 ui.add(Label::new(RichText::new(&last).size(11.0).color(p.text_secondary)).truncate());
                             }
-                            if progress > 0.0 {
-                                ui.add(egui::ProgressBar::new((progress / 100.0).clamp(0.0, 1.0) as f32)
-                                    .desired_width(card_w)
-                                    .show_percentage());
+                            if progress >= 1.0 {
+                                ui.add(Label::new(
+                                    RichText::new(format!("已读 {:.0}%", progress))
+                                        .size(11.0)
+                                        .color(p.text_secondary),
+                                ));
                             }
                             ui.horizontal(|ui| {
                                 if ui.small_button("详情").clicked() {
@@ -391,7 +395,7 @@ impl SearchPage {
 
         ui.horizontal(|ui| {
             let width = ui.available_width() - 96.0;
-            ui.add_sized([width.max(120.0), 36.0], egui::TextEdit::singleline(&mut self.query).hint_text("搜索书名、作者或短剧"));
+            ui.add_sized([width.max(120.0), 40.0], egui::TextEdit::singleline(&mut self.query).hint_text("搜索书名、作者或短剧"));
             if primary_button(ui, &p, "搜索").clicked() {
                 self.books.clear();
                 self.dramas.clear();
