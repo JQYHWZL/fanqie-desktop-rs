@@ -48,7 +48,7 @@ impl<T> AsyncVal<T> {
 impl<T: Send + 'static> AsyncVal<T> {
     pub fn poll<F, Fut>(&mut self, f: F) -> Option<Result<T, String>>
     where
-        F: FnOnce() -> Fut,
+        F: FnOnce() -> Fut + Send + 'static,
         Fut: Future<Output = Result<T, String>> + Send + 'static,
     {
         if let Ok(mut g) = self.slot.lock() {
