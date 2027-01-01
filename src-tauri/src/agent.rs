@@ -132,7 +132,8 @@ pub async fn call_tool(api: Arc<AppApi>, name: &str, args: &Value) -> Value {
             let page = args["page"].as_i64().unwrap_or(0);
             let res = crate::search::books(api.as_ref(), &q, page).await;
             let books = res["books"].as_array().map(|a| a.iter().take(12).map(|b| json!({
-                "id": b["id"], "title": b["title"], "author": b["author"], "category": b["category"], "wordCount": b["wordCount"]
+                "id": b["id"], "title": b["title"], "author": b["author"], "cover": b["cover"],
+                "category": b["category"], "wordCount": b["wordCount"]
             })).collect::<Vec<_>>()).unwrap_or_default();
             json!({ "query": q, "count": res["total"], "hasMore": res["hasMore"], "books": books })
         }
@@ -488,7 +489,7 @@ async fn local_agent(api: Arc<AppApi>, message: &str) -> R<Value> {
                 reply = if books.is_empty() {
                     format!("没找到「{q}」相关书籍，可在「搜索」页加载更多或换关键词。")
                 } else {
-                    format!("找到 {} 本相关小说。", v["total"])
+                    format!("找到 {} 本相关小说。", books.len())
                 };
                 cards.push(json!({
                     "type": "books",

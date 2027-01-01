@@ -205,6 +205,7 @@ pub struct ReaderPage {
     continuous_start: usize,
     batch: AsyncVal<Value>,
     batch_pending: bool,
+    batch_fail: u32,
     book_search: crate::booksearch::BookSearch,
 }
 
@@ -228,6 +229,7 @@ impl Default for ReaderPage {
             continuous_start: 0,
             batch: AsyncVal::new(),
             batch_pending: false,
+            batch_fail: 0,
             book_search: crate::booksearch::BookSearch::default(),
         }
     }
@@ -249,6 +251,7 @@ impl ReaderPage {
         self.continuous_start = 0;
         self.batch.reset();
         self.batch_pending = false;
+        self.batch_fail = 0;
         self.book_search.stop();
         self.initialized = true;
     }
@@ -543,6 +546,7 @@ impl ReaderPage {
                         self.content.reset();
                         self.continuous.clear();
                         self.batch_pending = false;
+                        self.batch_fail = 0;
                         self.book_search.stop();
                         self.toc_open = false;
                     }
@@ -756,20 +760,25 @@ impl ReaderPage {
         } else {
             // 滚动模式：多章正文连续拼接，滑到底自动追加下一章
             let start_idx = idx.unwrap_or(0);
-            if self.continuous.is_empty() || self.continuous_start != start_idx {
+            if !self.batch_pending && self.batch_fail < 3
+                && (self.continuous_start != start_idx || self.continuous.is_empty())
+            {
                 self.continuous.clear();
                 self.continuous_start = start_idx;
                 self.request_batch(start_idx, 1);
             }
             if let Some(res) = self.batch.take_if_ready() {
                 self.batch_pending = false;
+                let mut got = 0;
                 if let Ok(v) = res {
                     for ch in v.as_array().into_iter().flatten() {
                         self.continuous.push((
                             str_of(&ch["id"]), str_of(&ch["title"]), str_of(&ch["content"]),
                         ));
+                        got += 1;
                     }
                 }
+                self.batch_fail = if got == 0 { self.batch_fail + 1 } else { 0 };
             }
             let continuous = self.continuous.clone();
             let out = common::vscroll(("reader-cont", self.continuous_start, self.book_id.clone()))
@@ -808,6 +817,7 @@ impl ReaderPage {
                     self.chapter_id = pid;
                     self.continuous.clear();
                     self.batch_pending = false;
+                    self.batch_fail = 0;
                 }
             }
             if let Some(nid) = next_id {
@@ -815,6 +825,7 @@ impl ReaderPage {
                     self.chapter_id = nid;
                     self.continuous.clear();
                     self.batch_pending = false;
+                    self.batch_fail = 0;
                 }
             } else if !self.chapter_cache.is_empty() {
                 ui.label(RichText::new("已是最后一章").size(12.0).color(p.text_secondary));
@@ -838,6 +849,7 @@ pub struct DramaPage {
     tab: DramaTab,
     rank: AsyncVal<Value>,
     rank_done: bool,
+    rank_pending: bool,
     rank_offset: u64,
     rank_session: String,
     rank_items: Vec<Value>,
@@ -850,6 +862,7 @@ pub struct DramaPage {
     drama_items: Vec<Value>,
     drama_offset: u64,
     drama_has_more: bool,
+    search_pending: bool,
     // 播放页状态
     series: Option<String>,
     series_data: AsyncVal<Value>,
@@ -875,6 +888,7 @@ impl Default for DramaPage {
             tab: DramaTab::Discover,
             rank: AsyncVal::new(),
             rank_done: false,
+            rank_pending: false,
             rank_offset: 0,
             rank_session: String::new(),
             rank_items: Vec::new(),
@@ -887,6 +901,7 @@ impl Default for DramaPage {
             drama_items: Vec::new(),
             drama_offset: 0,
             drama_has_more: false,
+            search_pending: false,
             series: None,
             series_data: AsyncVal::new(),
             video_id: String::new(),
@@ -939,7 +954,8 @@ impl DramaPage {
     }
 
     fn load_rank(&mut self, append: bool) {
-        if self.rank_done && !append { return; }
+        if self.rank_pending || (self.rank_done && !append) { return; }
+        self.rank_pending = true;
         let cat = self.category.clone();
         let offset = self.rank_offset;
         let session = self.rank_session.clone();
@@ -979,6 +995,7 @@ impl DramaPage {
 
     fn consume_rank(&mut self) {
         if let Some(res) = self.rank.take_if_ready() {
+            self.rank_pending = false;
             self.rank_done = true;
             match res {
                 Ok(v) => {
@@ -1009,7 +1026,8 @@ impl DramaPage {
 
     fn submit_search(&mut self, append: bool) {
         let q = self.search_query.clone();
-        if q.is_empty() { return; }
+        if q.is_empty() || self.search_pending { return; }
+        self.search_pending = true;
         let offset = self.drama_offset;
         self.search_results.reset();
         self.search_results.poll(move || async move {
@@ -1020,6 +1038,7 @@ impl DramaPage {
 
     fn consume_search(&mut self, append: bool) {
         if let Some(res) = self.search_results.take_if_ready() {
+            self.search_pending = false;
             match res {
                 Ok(v) => {
                     if !append { self.drama_items.clear(); }
@@ -1165,12 +1184,13 @@ impl DramaPage {
                             self.rank_session.clear();
                             self.rank_has_more = false;
                             self.fallback_tried = false;
+                            self.rank_pending = false;
                             self.rank.reset();
                         }
                     }
                 });
                 ui.add_space(8.0);
-                if self.rank_items.is_empty() && !self.rank_done {
+                if self.rank_items.is_empty() && !self.rank_done && !self.rank_pending {
                     self.load_rank(false);
                 }
                 self.consume_rank();
@@ -1230,12 +1250,12 @@ impl DramaPage {
         if self.series.is_some() { return; }
         match self.tab {
             DramaTab::Discover => {
-                if self.rank_has_more {
+                if self.rank_has_more && !self.rank_pending {
                     self.load_rank(true);
                 }
             }
             DramaTab::Search => {
-                if self.drama_has_more && !self.search_query.is_empty() {
+                if self.drama_has_more && !self.search_query.is_empty() && !self.search_pending {
                     self.submit_search(true);
                 }
             }
