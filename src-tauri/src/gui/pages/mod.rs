@@ -1,4 +1,5 @@
 pub mod home;
+pub mod offline;
 pub mod reading;
 pub mod tools;
 
@@ -14,6 +15,7 @@ pub enum Action {
     Nav(Nav),
     Login,
     Download(String),
+    Offline(String),
     Toast(String),
 }
 

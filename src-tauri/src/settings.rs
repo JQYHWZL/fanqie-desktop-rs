@@ -28,6 +28,8 @@ pub fn defaults(data: &PathBuf) -> Value {
         "mcpEnabled": false,
         "mcpPort": "3333",
         "downloadRememberDir": false,
+        "offlineOnly": false,
+        "bookSearchMaxChapters": 500,
         "readingMode": "scroll",
         "lineHeight": "standard",
         "paraSpacing": "standard",

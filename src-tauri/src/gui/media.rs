@@ -162,18 +162,25 @@ mod win {
         pub fn load(&mut self, source: &str) {
             self.source = source.to_string();
             self.last_error.clear();
-            let Some(engine) = &self.engine else { return };
+            crate::applog!("短剧播放加载：{source}");
+            let Some(engine) = &self.engine else {
+                self.last_error = "媒体引擎未初始化".into();
+                return;
+            };
             unsafe {
                 if let Err(e) = engine.SetSource(&BSTR::from(source)) {
                     self.last_error = format!("设置播放地址失败：{e}");
+                    crate::applog!("{}", self.last_error);
                     return;
                 }
                 if let Err(e) = engine.Load() {
                     self.last_error = format!("加载短剧失败：{e}");
+                    crate::applog!("{}", self.last_error);
                     return;
                 }
                 if let Err(e) = engine.Play() {
                     self.last_error = format!("播放失败：{e}");
+                    crate::applog!("{}", self.last_error);
                 }
             }
         }

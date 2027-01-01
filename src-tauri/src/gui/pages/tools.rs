@@ -215,9 +215,13 @@ impl AgentPage {
             let w = ui.available_width() - 180.0;
             let resp = ui.add_sized([w.max(120.0), 36.0], egui::TextEdit::singleline(&mut self.input)
                 .hint_text("例如：搜索三体、下载 12345、查看书架、找短剧…（回车发送）"));
-            // 输入中文按回车确认候选词时 winit 一般不产生 Key::Enter；失焦+回车才发送，避免误触
+            // TextEdit 单行的 return_key 默认就是 Enter，按键事件已被引擎消费，
+            // 因此直接检查原始事件列表，兼容中文输入法候选回车不误发
             let enter_submit = resp.lost_focus()
-                && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                && ui.input(|i| i.events.iter().any(|e| matches!(
+                    e,
+                    egui::Event::Key { key: egui::Key::Enter, pressed: true, .. }
+                )));
             let send_clicked = primary_button(ui, &p, if self.busy { "思考中…" } else { "发送" }).clicked();
             if (enter_submit || send_clicked) && !self.busy && !self.input.trim().is_empty() {
                 let msg = self.input.trim().to_string();
@@ -232,6 +236,33 @@ impl AgentPage {
                 self.busy = false;
             }
         });
+        let acts = crate::agent::actions();
+        if !acts.is_empty() {
+            ui.add_space(10.0);
+            muted(ui, &p, "快捷操作");
+            ui.horizontal_wrapped(|ui| {
+                for a in &acts {
+                    let label = str_of(&a["label"]);
+                    let kind = str_of(&a["kind"]);
+                    let id = str_of(&a["id"]);
+                    let video = str_of(&a["video"]);
+                    if ui.add_sized([label.chars().count() as f32 * 13.0 + 24.0, 32.0],
+                        egui::Button::new(label)).clicked() {
+                        action = match kind.as_str() {
+                            "book" => Action::Nav(crate::gui::Nav::Book(id)),
+                            "read" => Action::Nav(crate::gui::Nav::Reader(id, String::new())),
+                            "drama" => Action::Nav(crate::gui::Nav::Drama(id, video)),
+                            "drama_home" => Action::Nav(crate::gui::Nav::DramaHome),
+                            "shelf" => Action::Nav(crate::gui::Nav::Shelf),
+                            "downloads" => Action::Nav(crate::gui::Nav::Downloads),
+                            "offline" => Action::Nav(crate::gui::Nav::Offline),
+                            "offline_dl" => Action::Offline(id),
+                            _ => Action::None,
+                        };
+                    }
+                }
+            });
+        }
         action
     }
 }
@@ -331,6 +362,18 @@ impl SettingsPage {
             if ui.checkbox(&mut remember, "下载时记住所选目录，不再逐次询问").changed() {
                 self.draft["downloadRememberDir"] = json!(remember);
             }
+            let mut offline_only = self.draft["offlineOnly"].as_bool().unwrap_or(false);
+            if ui.checkbox(&mut offline_only, "仅离线模式：只读取已下载离线书，不联网").changed() {
+                self.draft["offlineOnly"] = json!(offline_only);
+            }
+            let mut max_ch = self.draft["bookSearchMaxChapters"].as_i64().unwrap_or(500);
+            ui.horizontal(|ui| {
+                ui.label("书内搜索最多扫描章数");
+                if ui.add(Slider::new(&mut max_ch, 50..=1000).step_by(50.0)).changed() {
+                    self.draft["bookSearchMaxChapters"] = json!(max_ch);
+                }
+                ui.label(format!("{max_ch} 章"));
+            });
         });
         ui.add_space(14.0);
 

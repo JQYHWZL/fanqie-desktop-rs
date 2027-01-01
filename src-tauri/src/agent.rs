@@ -10,6 +10,17 @@ use crate::appapi::AppApi;
 use crate::util::{data_dir, str_of, R, Req};
 
 static HISTORY: Mutex<Option<Vec<Value>>> = Mutex::new(None);
+/// 最近一轮 Agent 给出的可执行动作，供界面渲染成按钮
+static ACTIONS: Mutex<Vec<Value>> = Mutex::new(Vec::new());
+
+pub fn actions() -> Vec<Value> {
+    ACTIONS.lock().unwrap().clone()
+}
+
+fn set_actions(list: Vec<Value>) {
+    *ACTIONS.lock().unwrap() = list;
+}
+
 
 const SYSTEM_PROMPT: &str = "你是番茄小说桌面客户端的内置阅读助手。你可以使用工具帮用户搜索小说与短剧、查看书架、读取章节、把小说下载到本地、查看播放地址、检查登录状态与数据目录。\n\
 规则：1) 任何需要登录才能访问的内容，先调用 login_status 并在回复里明确提示用户扫码登录；2) 用户要求下载小说时调用 download_novel 并告知保存路径；3) 回答简洁，直接给结果，不要编造书名、章节或链接。";
@@ -59,6 +70,16 @@ pub fn tools() -> Value {
         { "type": "function", "function": {
             "name": "drama_episodes", "description": "获取短剧分集列表与播放地址前缀",
             "parameters": { "type": "object", "properties": { "series_id": { "type": "string" } }, "required": ["series_id"] }
+        }},
+        { "type": "function", "function": {
+            "name": "offline_download", "description": "把整本书下载为离线包，断网后也可阅读与书内搜索",
+            "parameters": { "type": "object", "properties": { "book_id": { "type": "string" } }, "required": ["book_id"] }
+        }},
+        { "type": "function", "function": {
+            "name": "search_in_book", "description": "在整本书的章节标题和正文中搜索关键词，返回多处命中",
+            "parameters": { "type": "object", "properties": {
+                "book_id": { "type": "string" }, "query": { "type": "string" }, "max_chapters": { "type": "integer" }
+            }, "required": ["book_id", "query"] }
         }},
         { "type": "function", "function": {
             "name": "login_status", "description": "检查番茄账号登录状态与当前数据目录",
@@ -158,9 +179,37 @@ pub async fn call_tool(api: Arc<AppApi>, name: &str, args: &Value) -> Value {
         }
         "search_dramas" => crate::search::dramas(&str_of(&args["query"]), 0).await,
         "drama_episodes" => match crate::hongguo::series(&str_of(&args["series_id"])).await {
-            Ok(v) => json!({ "seriesId": v["id"], "title": v["title"], "episodeCount": v["episodeCount"] }),
+            Ok(v) => {
+                let episodes = v["episodes"].as_array().cloned().unwrap_or_default();
+                let first = episodes.first().and_then(|e| {
+                    let vid = str_of(&e["videoId"]);
+                    (!vid.is_empty()).then(|| vid)
+                }).unwrap_or_default();
+                let play = if first.is_empty() { Value::Null } else { crate::hongguo::play(&first).await.unwrap_or(Value::Null) };
+                json!({
+                    "seriesId": v["id"],
+                    "title": v["title"],
+                    "episodeCount": v["episodeCount"],
+                    "episodes": episodes.iter().take(30).map(|e| json!({
+                        "index": e["index"], "videoId": e["videoId"]
+                    })).collect::<Vec<_>>(),
+                    "firstPlay": play,
+                    "proxyBase": crate::drama_proxy::base_url(),
+                })
+            }
             Err(e) => json!({ "error": e }),
         },
+        "offline_download" => {
+            let id = str_of(&args["book_id"]);
+            match crate::offline::start(api, &id).await {
+                Ok(_) => json!({ "bookId": id, "status": "started", "message": "离线包已在后台下载，可在「离线书架」查看进度" }),
+                Err(e) => json!({ "error": e }),
+            }
+        }
+        "search_in_book" => crate::booksearch::search_book(
+            api, &str_of(&args["book_id"]), &str_of(&args["query"]),
+            args["max_chapters"].as_i64().unwrap_or(80) as usize,
+        ).await,
         "login_status" => json!({
             "loggedIn": crate::gate::logged_in(),
             "user": crate::account::get_user().await,
@@ -202,6 +251,7 @@ pub async fn chat(api: Arc<AppApi>, message: String) -> R<Value> {
     if message.is_empty() {
         return Err("请输入内容".into());
     }
+    set_actions(vec![]);
     let cfg = crate::settings::get();
     let key = str_of(&cfg["agentApiKey"]);
     let mode = if key.is_empty() { "local" } else { "llm" };
@@ -252,31 +302,52 @@ pub async fn chat(api: Arc<AppApi>, message: String) -> R<Value> {
         json!({ "role": "user", "content": message }),
         json!({ "role": "assistant", "content": str_of(&reply["reply"]) }),
     ]);
+    set_actions(reply["actions"].as_array().cloned().unwrap_or_default());
     Ok(json!({ "reply": reply["reply"], "traces": reply["traces"], "mode": mode }))
 }
 
-/// 本地意图引擎：不配置大模型 key 也能完成常用操作
+/// 本地意图引擎：不配置大模型 key 也能直接干活，并返回可点击的结果按钮
 async fn local_agent(api: Arc<AppApi>, message: &str) -> R<Value> {
     let mut traces = vec![];
+    let mut actions: Vec<Value> = vec![];
     let lower = message.to_lowercase();
     let reply: String;
 
     if lower.contains("数据") || lower.contains("存储") || lower.contains("目录") || lower.contains("设置") {
         let cfg = crate::settings::get();
         reply = format!(
-            "应用数据目录：{}\n下载目录：{}\n这些路径也可以在「设置」页直接查看和打开。",
-            str_of(&cfg["dataDir"]), str_of(&cfg["downloadDir"])
+            "应用数据目录：{}\n下载目录：{}\n离线书目录：{}\n这些路径也可以在「设置」和「离线书架」直接查看、打开。",
+            str_of(&cfg["dataDir"]), str_of(&cfg["downloadDir"]),
+            crate::util::data_dir().join("offline").display()
         );
+    } else if lower.contains("离线") {
+        let q = extract_query(message, &["离线下载", "下载离线", "离线", "缓存"]);
+        if q.is_empty() {
+            reply = "想离线下载哪本书？例如：离线下载《三体》，或在「离线书架」从书架一键下载。".into();
+        } else {
+            let found = call_tool(api.clone(), "search_books", &json!({ "query": q, "page": 0 })).await;
+            traces.push(json!({ "tool": "search_books", "args": { "query": q }, "result": found }));
+            let first = found["books"][0].clone();
+            let id = str_of(&first["id"]);
+            if id.is_empty() {
+                reply = format!("没有搜到「{q}」，换个书名试试。");
+            } else {
+                let res = call_tool(api.clone(), "offline_download", &json!({ "book_id": id })).await;
+                traces.push(json!({ "tool": "offline_download", "args": { "book_id": id }, "result": res }));
+                actions.push(json!({ "label": format!("打开《{}》阅读", str_of(&first["title"])), "kind": "read", "id": id }));
+                actions.push(json!({ "label": "查看离线书架", "kind": "offline", "id": "" }));
+                reply = format!("已开始后台下载《{}》的离线包，断网后也能阅读和书内搜索。", str_of(&first["title"]));
+            }
+        }
     } else if lower.contains("登录") || lower.contains("扫码") {
         let v = call_tool(api.clone(), "login_status", &json!({})).await;
         traces.push(json!({ "tool": "login_status", "args": {}, "result": v }));
         reply = if v["loggedIn"].as_bool().unwrap_or(false) {
             "番茄账号已登录，登录态相关内容可以直接访问。".into()
         } else {
-            "当前未登录番茄账号。「新上架」「发现好书」等部分内容需要登录，请点右上角「登录」扫码解锁。".into()
+            "当前未登录番茄账号。「新上架」「发现好书」等部分内容需要登录，请在侧边栏点「登录番茄账号」扫码解锁。".into()
         };
     } else if lower.contains("下载") || lower.contains("导出") {
-        // 从「下载《书名》」或「把 书名 下载成 epub」里提取关键词
         let q = extract_query(message, &["下载", "导出", "保存到本地", "整本"]);
         if q.is_empty() {
             reply = "请告诉我书名，例如：下载《诡秘之主》为 epub。".into();
@@ -284,22 +355,25 @@ async fn local_agent(api: Arc<AppApi>, message: &str) -> R<Value> {
             let found = call_tool(api.clone(), "search_books", &json!({ "query": q, "page": 0 })).await;
             traces.push(json!({ "tool": "search_books", "args": { "query": q }, "result": found }));
             let first = found["books"][0].clone();
-            if str_of(&first["id"]).is_empty() {
+            let id = str_of(&first["id"]);
+            if id.is_empty() {
                 reply = format!("没有搜到「{q}」，换个关键词试试，或先检查登录状态。");
             } else {
                 let fmt = if lower.contains("epub") { "epub" } else if lower.contains("md") || lower.contains("markdown") { "md" } else { "txt" };
-                let id = str_of(&first["id"]);
                 let res = call_tool(api.clone(), "download_novel", &json!({ "book_id": id, "format": fmt })).await;
                 traces.push(json!({ "tool": "download_novel", "args": { "book_id": id, "format": fmt }, "result": res }));
+                actions.push(json!({ "label": "查看本地下载", "kind": "downloads", "id": "" }));
+                actions.push(json!({ "label": "下载离线包", "kind": "offline_dl", "id": id }));
                 reply = format!("已开始后台下载《{}》（{}），进度可在「本地下载」页查看。", str_of(&first["title"]), fmt.to_uppercase());
             }
         }
-    } else if lower.contains("书架") {
+    } else if lower.contains("书架") && !lower.contains("加") {
         let v = call_tool(api.clone(), "get_bookshelf", &json!({})).await;
         traces.push(json!({ "tool": "get_bookshelf", "args": {}, "result": v }));
         let n = v["count"].as_u64().unwrap_or(0);
         let titles: Vec<String> = v["books"].as_array().map(|a| a.iter().take(5)
             .map(|b| str_of(&b["title"])).filter(|s| !s.is_empty()).collect()).unwrap_or_default();
+        actions.push(json!({ "label": "打开书架", "kind": "shelf", "id": "" }));
         reply = format!("本地书架共 {n} 本{}。", if titles.is_empty() { String::new() } else { format!("：{}", titles.join("、")) });
     } else if lower.contains("短剧") {
         let q = extract_query(message, &["短剧", "找", "搜", "看"]);
@@ -312,14 +386,23 @@ async fn local_agent(api: Arc<AppApi>, message: &str) -> R<Value> {
             if items.is_empty() {
                 reply = format!("没有搜到相关短剧「{q}」，或该内容需要登录。");
             } else {
-                let titles: Vec<String> = items.iter().map(|i| str_of(&i["title"]).or_else(|| "未命名短剧".into())).collect();
-                reply = format!("搜到这些短剧：{}。可在「短剧」页点开直接播放。", titles.join("、"));
+                let titles: Vec<String> = items.iter().map(|i| str_of(&i["title"])).filter(|s| !s.is_empty()).collect();
+                if let Some(first) = items.first() {
+                    let sid = str_of(&first["id"]);
+                    let vid = str_of(&first["firstVideoId"]);
+                    if !sid.is_empty() {
+                        actions.push(json!({ "label": format!("播放《{}》", titles.first().cloned().unwrap_or_default()), "kind": "drama", "id": sid, "video": vid }));
+                    }
+                }
+                actions.push(json!({ "label": "打开短剧发现", "kind": "drama_home", "id": "" }));
+                reply = format!("搜到这些短剧：{}。点下方按钮可直接播放。", titles.join("、"));
             }
         }
-    } else if lower.contains("搜") || lower.contains("找") || lower.contains("书") {
-        let q = extract_query(message, &["搜一下", "搜索", "找一本", "找", "有没有", "关于", "小说"]);
+    } else {
+        // 默认当作书名/作者直接搜索，不再只回一段帮助文案
+        let q = extract_query(message, &["搜一下", "搜索", "找一本", "找", "有没有", "关于", "小说", "帮我", "推荐"]);
         if q.is_empty() {
-            reply = "请给出书名或作者，例如：搜《大奉打更人》。".into();
+            reply = "直接输入书名或作者我就会去搜，例如「三体」「诡秘之主」；也可以说「离线下载《三体》」「查看书架」。".into();
         } else {
             let v = call_tool(api.clone(), "search_books", &json!({ "query": q, "page": 0 })).await;
             traces.push(json!({ "tool": "search_books", "args": { "query": q }, "result": v }));
@@ -328,15 +411,26 @@ async fn local_agent(api: Arc<AppApi>, message: &str) -> R<Value> {
                 reply = format!("没找到「{q}」相关书籍。可以点「搜索」页加载更多结果或换关键词。");
             } else {
                 let lines: Vec<String> = books.iter().enumerate().map(|(i, b)| {
-                    format!("{}. 《{}》 · {}（{}）", i + 1, str_of(&b["title"]), str_of(&b["author"]).or_else(|| "未知作者".into()), str_of(&b["id"]))
+                    format!("{}. 《{}》 · {}", i + 1, str_of(&b["title"]), str_of(&b["author"]))
                 }).collect();
-                reply = format!("找到 {} 本相关小说：\n{}\n在「设置」里配置大模型 API Key 后，Agent 还能自动加书架、下载全书并解释正文。", v["total"], lines.join("\n"));
+                for b in books.iter().take(3) {
+                    let id = str_of(&b["id"]);
+                    let title = str_of(&b["title"]);
+                    if !id.is_empty() {
+                        actions.push(json!({ "label": format!("打开《{title}》"), "kind": "book", "id": id }));
+                    }
+                }
+                if let Some(first) = books.first() {
+                    let id = str_of(&first["id"]);
+                    if !id.is_empty() {
+                        actions.push(json!({ "label": "下载离线包", "kind": "offline_dl", "id": id }));
+                    }
+                }
+                reply = format!("找到 {} 本相关小说：\n{}\n点下方按钮打开详情或下载离线包。", v["total"], lines.join("\n"));
             }
         }
-    } else {
-        reply = "我可以帮你：搜小说 / 搜短剧 / 下载整本到本地 / 看书架 / 查看数据目录与登录状态。\n例如在设置里填入兼容 OpenAI 的 API Key 后，直接说「找一本起点风格的历史小说并下载 epub」。".into();
     }
-    Ok(json!({ "reply": reply, "traces": traces }))
+    Ok(json!({ "reply": reply, "traces": traces, "actions": actions }))
 }
 
 fn extract_query(msg: &str, prefixes: &[&str]) -> String {

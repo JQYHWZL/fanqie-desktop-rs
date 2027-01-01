@@ -9,6 +9,7 @@ use egui::{pos2, Align, Color32, CornerRadius, Frame, Label, Pos2, Rect, RichTex
 
 use common::CoverCache;
 use pages::home::{HomePage, SearchPage, ShelfPage};
+use pages::offline::OfflinePage;
 use pages::reading::{BookPage, DramaPage, ReaderPage};
 use pages::tools::{AgentPage, DownloadPrompt, DownloadsPage, LoginModal, SettingsPage};
 use pages::Action;
@@ -23,6 +24,7 @@ pub enum Nav {
     Drama(String, String),
     Book(String),
     Reader(String, String),
+    Offline,
     Downloads,
     Agent,
     Settings,
@@ -37,6 +39,7 @@ pub struct App {
     book: BookPage,
     reader: ReaderPage,
     drama: DramaPage,
+    offline: OfflinePage,
     downloads: DownloadsPage,
     agent: AgentPage,
     settings: SettingsPage,
@@ -68,6 +71,7 @@ impl App {
             book: BookPage::default(),
             reader: ReaderPage::default(),
             drama: DramaPage::default(),
+            offline: OfflinePage::default(),
             downloads: DownloadsPage::default(),
             agent: AgentPage::default(),
             settings: SettingsPage::default(),
@@ -101,6 +105,7 @@ impl App {
             Nav::Book(id) => self.book.open(id),
             Nav::Reader(b, c) => self.reader.open(b, c),
             Nav::Drama(s, v) => self.drama.open(s, v),
+            Nav::Offline => {}
             Nav::Downloads => self.downloads.prefill(""),
             Nav::DramaHome => self.drama.home(),
             Nav::Search => {}
@@ -118,6 +123,16 @@ impl App {
                 self.login_open = true;
             }
             Action::Download(id) => self.download_prompt.ask(&id),
+            Action::Offline(id) => {
+                let api = crate::api();
+                crate::spawn_bg(async move {
+                    match crate::offline::start(api, &id).await {
+                        Ok(_) => crate::applog!("离线下载已创建：{id}"),
+                        Err(e) => crate::applog!("离线下载失败：{e}"),
+                    }
+                });
+                self.toast = Some(("已开始下载离线包，可在「离线书架」查看进度".into(), now_secs() + 4.0));
+            }
             Action::Toast(msg) => self.toast = Some((msg, now_secs() + 4.0)),
         }
     }
@@ -151,6 +166,7 @@ impl App {
                     (1, "搜索", Nav::Search),
                     (2, "书架", Nav::Shelf),
                     (3, "短剧", Nav::DramaHome),
+                    (7, "离线书架", Nav::Offline),
                     (4, "本地下载", Nav::Downloads),
                     (5, "Agent", Nav::Agent),
                     (6, "设置", Nav::Settings),
@@ -320,6 +336,18 @@ fn draw_nav_icon(painter: &egui::Painter, origin: Pos2, kind: u8, color: Color32
                 );
             }
         }
+        7 => {
+            // 离线书架：方框 + 向下箭头
+            painter.rect_stroke(
+                Rect::from_min_max(pos2(c.x - 5.5, c.y - 2.0), pos2(c.x + 5.5, c.y + 5.5)),
+                CornerRadius::same(1),
+                stroke,
+                StrokeKind::Inside,
+            );
+            painter.line_segment([pos2(c.x, c.y - 6.0), pos2(c.x, c.y + 2.0)], stroke);
+            painter.line_segment([pos2(c.x - 3.0, c.y - 1.0), pos2(c.x, c.y + 2.0)], stroke);
+            painter.line_segment([pos2(c.x + 3.0, c.y - 1.0), pos2(c.x, c.y + 2.0)], stroke);
+        }
         _ => {
             painter.circle_stroke(c, 4.5, stroke);
             painter.circle_filled(c, 1.5, color);
@@ -395,6 +423,7 @@ impl eframe::App for App {
                         }
                         Nav::Book(_) => self.book.show(&mut c),
                         Nav::Reader(_, _) => self.reader.show(&mut c),
+                        Nav::Offline => self.offline.show(&mut c),
                         Nav::Downloads => self.downloads.show(&mut c),
                         Nav::Agent => self.agent.show(&mut c),
                         Nav::Settings => self.settings.show(&mut c),

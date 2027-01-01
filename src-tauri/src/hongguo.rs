@@ -842,12 +842,8 @@ fn now_s() -> u64 {
 }
 
 fn src(video_id: &str, definition: &str) -> String {
-    // Windows、Android 的 WebView 把自定义协议映射成 http://<协议>.localhost
-    if cfg!(any(windows, target_os = "android")) {
-        format!("http://{SCHEME}.localhost/{video_id}/{definition}")
-    } else {
-        format!("{SCHEME}://localhost/{video_id}/{definition}")
-    }
+    // 原生播放器直接读本地 127.0.0.1 解密代理（不再依赖 drama.localhost 自定义协议）
+    format!("{}/{video_id}/{definition}", crate::drama_proxy::base_url())
 }
 
 /// 播放信息，每档清晰度附上可直接交给 <video> 的 src

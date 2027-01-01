@@ -54,7 +54,11 @@ impl BookPage {
 
     fn load_chapters(&mut self) -> Option<Result<Value, String>> {
         let id = self.book_id.clone();
+        let offline_only = crate::settings::get_bool("offlineOnly", false);
         self.chapters.poll(move || async move {
+            if offline_only {
+                return Ok(crate::offline::catalog(&id).unwrap_or_else(|| json!([])));
+            }
             let mut c = crate::webapi::get_chapters(&id).await;
             if c.as_array().map_or(true, |a| a.is_empty()) {
                 c = crate::offline::catalog(&id).unwrap_or(c);
@@ -201,6 +205,7 @@ pub struct ReaderPage {
     continuous_start: usize,
     batch: AsyncVal<Value>,
     batch_pending: bool,
+    book_search: crate::booksearch::BookSearch,
 }
 
 impl Default for ReaderPage {
@@ -223,6 +228,7 @@ impl Default for ReaderPage {
             continuous_start: 0,
             batch: AsyncVal::new(),
             batch_pending: false,
+            book_search: crate::booksearch::BookSearch::default(),
         }
     }
 }
@@ -243,22 +249,32 @@ impl ReaderPage {
         self.continuous_start = 0;
         self.batch.reset();
         self.batch_pending = false;
+        self.book_search.stop();
         self.initialized = true;
     }
 
-    /// 连续加载一批章节正文（每批 3 章），供无缝滚动阅读
-    fn request_batch(&mut self, start: usize) {
-        let ids: Vec<(String, String)> = self.chapter_cache.iter().skip(start).take(3).cloned().collect();
+    /// 连续加载下一批章节正文：首次只取 1 章保证秒开，滑到底再取 2 章；离线模式只读本地
+    fn request_batch(&mut self, start: usize, count: usize) {
+        let ids: Vec<(String, String)> = self.chapter_cache.iter().skip(start).take(count).cloned().collect();
         if ids.is_empty() { return; }
         let api = crate::api();
+        let offline_only = crate::settings::get_bool("offlineOnly", false);
         self.batch.reset();
         self.batch_pending = true;
         self.batch.poll(move || async move {
             let mut out = Vec::new();
             for (id, title) in ids {
-                let content = match crate::chapters::get_chapter(api.clone(), &id, false).await {
-                    Ok(d) => d.content,
-                    Err(_) => str_of(&crate::webapi::get_chapter_content(&id).await["content"]),
+                let content = if offline_only {
+                    crate::offline::read(&id)
+                        .map(|d| d.content)
+                        .unwrap_or_else(|| "【离线模式】该章节未下载，请到「离线书架」下载离线包后阅读。".into())
+                } else if let Some(d) = crate::offline::read(&id) {
+                    d.content
+                } else {
+                    match crate::chapters::get_chapter(api.clone(), &id, false).await {
+                        Ok(d) => d.content,
+                        Err(_) => str_of(&crate::webapi::get_chapter_content(&id).await["content"]),
+                    }
                 };
                 out.push(json!({ "id": id, "title": title, "content": content }));
             }
@@ -268,7 +284,11 @@ impl ReaderPage {
 
     fn load_chapters(&mut self) -> Option<Result<Value, String>> {
         let id = self.book_id.clone();
+        let offline_only = crate::settings::get_bool("offlineOnly", false);
         self.chapters.poll(move || async move {
+            if offline_only {
+                return Ok(crate::offline::catalog(&id).unwrap_or_else(|| json!([])));
+            }
             let mut c = crate::webapi::get_chapters(&id).await;
             if c.as_array().map_or(true, |a| a.is_empty()) {
                 c = crate::offline::catalog(&id).unwrap_or(c);
@@ -280,9 +300,16 @@ impl ReaderPage {
     fn load_content(&mut self) -> Option<Result<Value, String>> {
         let id = self.chapter_id.clone();
         let api = crate::api();
+        let offline_only = crate::settings::get_bool("offlineOnly", false);
         self.content.poll(move || async move {
             if id.is_empty() {
                 return Ok(json!({ "content": "", "empty": true }));
+            }
+            if offline_only {
+                return Ok(json!({
+                    "content": crate::offline::read(&id).map(|d| d.content).unwrap_or_default(),
+                    "partial": false,
+                }));
             }
             match crate::chapters::get_chapter(api, &id, false).await {
                 Ok(d) => Ok(json!({ "content": d.content, "partial": false })),
@@ -299,25 +326,17 @@ impl ReaderPage {
         self.chapter_cache.iter().map(|(id, _)| id.clone()).collect()
     }
 
-    fn do_search(&mut self) {
+    fn do_search(&mut self, ctx: &egui::Context) {
         let q = self.search_query.trim().to_string();
-        self.search_hits.clear();
-        if q.is_empty() { return; }
-        for (cid, title) in &self.chapter_cache {
-            if title.to_lowercase().contains(&q.to_lowercase()) {
-                self.search_hits.push((cid.clone(), title.clone(), "目录匹配".into()));
-            }
+        if q.is_empty() {
+            self.book_search.stop();
+            return;
         }
-        // 当前正文中出现的关键词位置
-        if let Some(d) = crate::chapters::peek_cache(&self.chapter_id) {
-            for para in d.content.split('\n') {
-                if para.to_lowercase().contains(&q.to_lowercase()) {
-                    let snippet: String = para.chars().take(70).collect();
-                    self.search_hits.push((self.chapter_id.clone(), self.current_title(), snippet));
-                    break;
-                }
-            }
-        }
+        let max_ch = crate::settings::get_i64("bookSearchMaxChapters", 500).max(1) as usize;
+        let chapters = self.chapter_cache.clone();
+        let book_id = self.book_id.clone();
+        self.book_search.start(book_id, chapters, q, max_ch);
+        ctx.request_repaint();
     }
 
     fn current_title(&self) -> String {
@@ -509,6 +528,7 @@ impl ReaderPage {
                         self.content.reset();
                         self.continuous.clear();
                         self.batch_pending = false;
+                        self.book_search.stop();
                         self.toc_open = false;
                     }
                 }
@@ -550,23 +570,42 @@ impl ReaderPage {
             ui.add_space(8.0);
         }
 
-        // 书内搜索
+        // 书内搜索：后台渐进扫描，一个关键词可命中大量章节，不阻塞阅读
         if self.search_open {
             ui.group(|ui| {
                 ui.set_width(ui.available_width() - 4.0);
                 ui.horizontal(|ui| {
-                    ui.add_sized([280.0, 32.0], egui::TextEdit::singleline(&mut self.search_query).hint_text("搜索章节标题或当前章节正文"));
+                    ui.add_sized([300.0, 32.0], egui::TextEdit::singleline(&mut self.search_query)
+                        .hint_text("输入关键词，搜索全书章节标题与正文（后台逐章扫描）"));
                     if ui.add_sized([64.0, 32.0], egui::Button::new("搜索")).clicked() {
-                        self.do_search();
+                        self.do_search(ui.ctx());
+                    }
+                    if ghost_button(ui, &p, "停止").clicked() {
+                        self.book_search.stop();
                     }
                 });
-                if !self.search_hits.is_empty() {
-                    egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
-                        for (cid, title, snippet) in &self.search_hits {
-                            ui.label(RichText::new(title).size(13.0).strong().color(rp.text));
-                            ui.label(RichText::new(snippet).size(11.0).color(rp.secondary));
-                            if ui.small_button("跳转").clicked() {
-                                self.chapter_id = cid.clone();
+                let st = self.book_search.snapshot();
+                if st.running || st.scanned > 0 {
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(format!(
+                        "已扫描 {} / {} 章 · 找到 {} 处命中{}",
+                        st.scanned, st.total, st.hits.len(),
+                        if st.running { "（后台继续扫描中…）" } else if st.done { "（完成）" } else { "" },
+                    )).size(12.0).color(p.text_secondary));
+                    if st.total > 0 {
+                        ui.add(egui::ProgressBar::new(st.scanned as f32 / st.total as f32)
+                            .desired_width(ui.available_width()));
+                    }
+                }
+                if !st.hits.is_empty() {
+                    ui.add_space(6.0);
+                    egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                        for hit in &st.hits {
+                            ui.label(RichText::new(format!("第 {} 章 · {}", hit.index, hit.chapter_title))
+                                .size(13.0).strong().color(rp.text));
+                            ui.label(RichText::new(&hit.snippet).size(11.0).color(rp.secondary));
+                            if ui.small_button("跳转阅读").clicked() {
+                                self.chapter_id = hit.chapter_id.clone();
                                 self.content.reset();
                                 self.continuous.clear();
                                 self.batch_pending = false;
@@ -696,7 +735,7 @@ impl ReaderPage {
             if self.continuous.is_empty() || self.continuous_start != start_idx {
                 self.continuous.clear();
                 self.continuous_start = start_idx;
-                self.request_batch(start_idx);
+                self.request_batch(start_idx, 1);
             }
             if let Some(res) = self.batch.take_if_ready() {
                 self.batch_pending = false;
@@ -729,7 +768,7 @@ impl ReaderPage {
             if at_bottom {
                 let next_batch = self.continuous_start + self.continuous.len();
                 if !self.batch_pending && next_batch < self.chapter_cache.len() {
-                    self.request_batch(next_batch);
+                    self.request_batch(next_batch, 2);
                 }
                 if let Some((cid, _, _)) = self.continuous.last() {
                     let _ = crate::store::update_bookshelf_item(&self.book_id, json!({
@@ -1074,6 +1113,11 @@ impl DramaPage {
             player.pause();
         }
         page_title(ui, &p, "短剧");
+        if crate::settings::get_bool("offlineOnly", false) {
+            ui.label(RichText::new("当前处于仅离线模式，短剧需要联网，请到「离线书架」关闭仅离线模式。")
+                .size(12.0).color(p.accent));
+            ui.add_space(8.0);
+        }
         let mut tab = match self.tab {
             DramaTab::Discover => "发现",
             DramaTab::Search => "搜索",
@@ -1221,13 +1265,11 @@ impl DramaPage {
             if !src.is_empty() && src != self.loaded_source {
                 self.loaded_source = src.clone();
                 if let Some(player) = c.media.as_deref_mut() {
-                    if !self.initialized_player {
-                        if !player.last_error.is_empty() {
-                            self.toast = Some(player.last_error.clone());
-                        }
-                        self.initialized_player = true;
-                    }
+                    self.initialized_player = true;
                     player.load(&src);
+                    if !player.last_error.is_empty() {
+                        self.toast = Some(player.last_error.clone());
+                    }
                     player.set_rate(self.rate as f64);
                     player.set_volume(self.volume as f64);
                 }
@@ -1289,7 +1331,8 @@ impl DramaPage {
             }
         }
         if let Some(msg) = &self.toast {
-            ui.label(RichText::new(msg).size(12.0).color(p.danger));
+            ui.add_space(6.0);
+            ui.label(RichText::new(format!("播放提示：{msg}")).size(12.0).color(p.danger));
         }
 
         // 播放控制条

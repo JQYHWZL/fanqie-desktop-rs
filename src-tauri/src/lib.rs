@@ -8,6 +8,7 @@
 pub mod account;
 pub mod agent;
 pub mod appapi;
+pub mod booksearch;
 pub mod applog;
 pub mod appsign;
 pub mod cenc;
