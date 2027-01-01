@@ -238,7 +238,7 @@ impl AgentPage {
         });
         let cards = crate::agent::cards();
         if !cards.is_empty() {
-            action = render_cards(ui, c, &p, &cards);
+            action = render_cards(ui, c.covers, &p, &cards);
         }
         action
     }
@@ -248,7 +248,7 @@ impl AgentPage {
 /// 渲染本地 Agent 生成的结构化卡片（书籍/短剧/书架/命中/提示/快捷按钮）
 fn render_cards(
     ui: &mut egui::Ui,
-    c: &mut Ctx<'_>,
+    covers: &mut crate::gui::common::CoverCache,
     p: &crate::gui::theme::Palette,
     cards: &[Value],
 ) -> Action {
@@ -289,7 +289,7 @@ fn render_cards(
                         let cover = str_of(&item["cover"]).or_else(|| str_of(&item["book"]["cover"]));
                         let vid = str_of(&item["firstVideoId"]);
                         ui.horizontal(|ui| {
-                            let tex = c.covers.get(ui.ctx(), &cover);
+                            let tex = covers.get(ui.ctx(), &cover);
                             let (rect, _) = ui.allocate_exact_size(Vec2::new(34.0, 46.0), egui::Sense::hover());
                             ui.painter().rect_filled(rect, CornerRadius::same(4), p.bg_card);
                             if let Some(t) = tex {
