@@ -177,8 +177,9 @@ pub fn classify(message: &str) -> ParsedIntent {
 /// 优先取书名号内容；否则剥离触发词、停用词与标点，留下书名/作者/关键词
 fn extract_query(msg: &str, intent: Intent) -> String {
     if let Some(a) = msg.find('《') {
-        if let Some(b) = msg[a + 1..].find('》') {
-            let t = msg[a + 1..a + 1 + b].trim();
+        let start = a + '《'.len_utf8();
+        if let Some(b) = msg[start..].find('》') {
+            let t = msg[start..start + b].trim();
             if !t.is_empty() {
                 return t.to_string();
             }
