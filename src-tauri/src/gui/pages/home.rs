@@ -533,4 +533,11 @@ impl SearchPage {
         }
         action
     }
+
+    /// 滑到底部时自动加载下一页，实现持续搜索
+    pub fn auto_more(&mut self) {
+        if self.has_more && !self.loading && !self.query.is_empty() {
+            self.submit(true);
+        }
+    }
 }

@@ -213,11 +213,13 @@ impl AgentPage {
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             let w = ui.available_width() - 180.0;
-            ui.add_sized([w.max(120.0), 36.0], egui::TextEdit::singleline(&mut self.input)
-                .hint_text("例如：搜索三体、下载 12345、查看书架、找短剧…"));
-            if primary_button(ui, &p, if self.busy { "思考中…" } else { "发送" }).clicked()
-                && !self.busy && !self.input.trim().is_empty()
-            {
+            let resp = ui.add_sized([w.max(120.0), 36.0], egui::TextEdit::singleline(&mut self.input)
+                .hint_text("例如：搜索三体、下载 12345、查看书架、找短剧…（回车发送）"));
+            // 输入中文按回车确认候选词时 winit 一般不产生 Key::Enter；失焦+回车才发送，避免误触
+            let enter_submit = resp.lost_focus()
+                && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let send_clicked = primary_button(ui, &p, if self.busy { "思考中…" } else { "发送" }).clicked();
+            if (enter_submit || send_clicked) && !self.busy && !self.input.trim().is_empty() {
                 let msg = self.input.trim().to_string();
                 self.input.clear();
                 self.busy = true;

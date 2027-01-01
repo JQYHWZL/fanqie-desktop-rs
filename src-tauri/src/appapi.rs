@@ -816,7 +816,8 @@ impl AppApi {
             })
             .collect();
         let total = books.len();
-        let has_more = truthy(&payload["has_more"]) && total >= count as usize / 2;
+        // 服务端可能每页只给不满 count 本，只要明确声明 has_more 且有书就继续翻页
+        let has_more = truthy(&payload["has_more"]) && !books.is_empty();
         Ok(json!({
             "books": books,
             "total": total,

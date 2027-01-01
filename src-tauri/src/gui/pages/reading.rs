@@ -197,6 +197,10 @@ pub struct ReaderPage {
     search_hits: Vec<(String, String, String)>,
     initialized: bool,
     bottom_handled: String,
+    continuous: Vec<(String, String, String)>,
+    continuous_start: usize,
+    batch: AsyncVal<Value>,
+    batch_pending: bool,
 }
 
 impl Default for ReaderPage {
@@ -215,6 +219,10 @@ impl Default for ReaderPage {
             search_hits: Vec::new(),
             initialized: false,
             bottom_handled: String::new(),
+            continuous: Vec::new(),
+            continuous_start: 0,
+            batch: AsyncVal::new(),
+            batch_pending: false,
         }
     }
 }
@@ -231,7 +239,31 @@ impl ReaderPage {
         self.search_open = false;
         self.search_hits.clear();
         self.bottom_handled.clear();
+        self.continuous.clear();
+        self.continuous_start = 0;
+        self.batch.reset();
+        self.batch_pending = false;
         self.initialized = true;
+    }
+
+    /// 连续加载一批章节正文（每批 3 章），供无缝滚动阅读
+    fn request_batch(&mut self, start: usize) {
+        let ids: Vec<(String, String)> = self.chapter_cache.iter().skip(start).take(3).cloned().collect();
+        if ids.is_empty() { return; }
+        let api = crate::api();
+        self.batch.reset();
+        self.batch_pending = true;
+        self.batch.poll(move || async move {
+            let mut out = Vec::new();
+            for (id, title) in ids {
+                let content = match crate::chapters::get_chapter(api.clone(), &id, false).await {
+                    Ok(d) => d.content,
+                    Err(_) => str_of(&crate::webapi::get_chapter_content(&id).await["content"]),
+                };
+                out.push(json!({ "id": id, "title": title, "content": content }));
+            }
+            Ok(json!(out))
+        });
     }
 
     fn load_chapters(&mut self) -> Option<Result<Value, String>> {
@@ -475,6 +507,8 @@ impl ReaderPage {
                     if ui.selectable_label(id == &self.chapter_id, label).clicked() {
                         self.chapter_id = id.clone();
                         self.content.reset();
+                        self.continuous.clear();
+                        self.batch_pending = false;
                         self.toc_open = false;
                     }
                 }
@@ -499,6 +533,8 @@ impl ReaderPage {
                             if ui.add_sized([ui.available_width() - 56.0, 28.0], egui::Button::new(&title)).clicked() {
                                 self.chapter_id = cid.clone();
                                 self.content.reset();
+                                self.continuous.clear();
+                                self.batch_pending = false;
                             }
                             if ui.add_sized([48.0, 28.0], egui::Button::new("删除")).clicked() {
                                 let mut list = crate::store::get_bookmarks(&self.book_id);
@@ -532,6 +568,8 @@ impl ReaderPage {
                             if ui.small_button("跳转").clicked() {
                                 self.chapter_id = cid.clone();
                                 self.content.reset();
+                                self.continuous.clear();
+                                self.batch_pending = false;
                             }
                             ui.separator();
                         }
@@ -541,9 +579,8 @@ impl ReaderPage {
             ui.add_space(8.0);
         }
 
-        // 加载目录与正文
+        // 加载目录
         let ch_res = self.load_chapters();
-        let ct_res = self.load_content();
         if let Some(Ok(list)) = ch_res {
             let items: Vec<(String, String)> = list.as_array()
                 .into_iter()
@@ -556,21 +593,17 @@ impl ReaderPage {
             if self.chapter_id.is_empty() {
                 if let Some((first, _)) = self.chapter_cache.first() {
                     self.chapter_id = first.clone();
-                    self.content.reset();
                 }
             }
         }
 
-        // 计算上一章/下一章
         let ids = self.chapter_ids();
         let idx = ids.iter().position(|x| x == &self.chapter_id);
         let (prev_id, next_id) = match idx {
             Some(i) => (ids.get(i.saturating_sub(1)).cloned(), ids.get(i + 1).cloned()),
             None => (None, None),
         };
-        let mut go_next = false;
 
-        // 正文绘制（阅读器主题）
         let content_rect = ui.available_rect_before_wrap();
         ui.painter().rect_filled(content_rect, 0, rp.bg);
         let max_w = match page_width.as_str() {
@@ -582,76 +615,128 @@ impl ReaderPage {
         let line_extra = match line_h.as_str() { "compact" => 0.25, "loose" => 0.9, _ => 0.55 };
         let para_extra = match para_spacing.as_str() { "compact" => 4.0, "loose" => 18.0, _ => 10.0 };
         let q = self.search_query.trim().to_string();
+        let chapter_num = |cid: &str| -> usize {
+            ids.iter().position(|x| x == cid).map(|i| i + 1).unwrap_or(1)
+        };
 
-        let out = egui::ScrollArea::vertical()
-            .id_salt(("reader-scroll", self.chapter_id.clone()))
-            .auto_shrink([false; 2])
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width().min(max_w));
-                ui.add_space(14.0);
-                match ct_res {
-                    Some(Ok(v)) => {
-                        if v["partial"].as_bool().unwrap_or(false) {
-                            login_gate(
-                                ui,
-                                &p,
-                                "完整正文",
-                                "该章节需要登录番茄账号才能阅读全文，扫码登录即可继续",
-                                c.login_open,
-                            );
-                        } else {
-                            let text = str_of(&v["content"]);
-                            if text.is_empty() {
-                                ui.label(RichText::new("这一章暂无正文").size(font_size).color(rp.secondary));
+        // 绘制一章：大字章节标题 + 正文段落
+        let draw_chapter = |ui: &mut Ui,
+                            no: usize,
+                            title: &str,
+                            text: &str,
+                            font_size: f32,
+                            indent: bool,
+                            line_extra: f32,
+                            para_extra: f32,
+                            q: &str,
+                            rp: &crate::gui::theme::ReaderPalette| {
+            let heading = if title.is_empty() {
+                format!("第 {} 章", no)
+            } else {
+                format!("第 {} 章  {}", no, title)
+            };
+            ui.add_space(16.0);
+            ui.label(RichText::new(&heading).size((font_size + 6.0).min(30.0)).strong().color(rp.text));
+            ui.add_space(18.0);
+            if text.is_empty() {
+                ui.label(RichText::new("这一章暂无正文").size(font_size).color(rp.secondary));
+            } else {
+                for para in text.split('\n') {
+                    if para.trim().is_empty() { continue; }
+                    let prefix = if indent { "　　" } else { "" };
+                    let line = format!("{prefix}{para}");
+                    if !q.is_empty() && line.to_lowercase().contains(&q.to_lowercase()) {
+                        ui.label(RichText::new(&line).size(font_size).background_color(rp.accent_soft).color(rp.text));
+                    } else {
+                        ui.label(RichText::new(&line).size(font_size).color(rp.text));
+                    }
+                    ui.add_space(font_size * line_extra + para_extra);
+                }
+            }
+            ui.add_space(28.0);
+        };
+
+        if page_mode == "paged" {
+            // 翻页模式：单章显示
+            let ct_res = self.load_content();
+            let out = egui::ScrollArea::vertical()
+                .id_salt(("reader-paged", self.chapter_id.clone()))
+                .auto_shrink([false; 2])
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width().min(max_w));
+                    match ct_res {
+                        Some(Ok(v)) => {
+                            if v["partial"].as_bool().unwrap_or(false) {
+                                login_gate(ui, &p, "完整正文",
+                                    "该章节需要登录番茄账号才能阅读全文，扫码登录即可继续", c.login_open);
                             } else {
-                                for para in text.split('\n') {
-                                    if para.trim().is_empty() { continue; }
-                                    let prefix = if indent { "　　" } else { "" };
-                                    let line = format!("{prefix}{para}");
-                                    if !q.is_empty() && line.to_lowercase().contains(&q.to_lowercase()) {
-                                        ui.label(RichText::new(&line).size(font_size).background_color(rp.bg).color(rp.text));
-                                    } else {
-                                        ui.label(RichText::new(&line).size(font_size).color(rp.text));
-                                    }
-                                    ui.add_space(font_size * line_extra + para_extra);
-                                }
-                                // 滚动到底自动接下一章（滚动模式）
-                                if page_mode != "paged"
-                                    && self.bottom_handled != self.chapter_id
-                                    && next_id.is_some()
-                                {
-                                    self.bottom_handled = self.chapter_id.clone();
-                                    go_next = true;
-                                }
-                            }
-                            let _ = crate::store::update_bookshelf_item(
-                                &self.book_id,
-                                json!({
+                                let title = self.chapter_cache.iter()
+                                    .find(|(id, _)| id == &self.chapter_id)
+                                    .map(|(_, t)| t.clone()).unwrap_or_default();
+                                draw_chapter(ui, chapter_num(&self.chapter_id), &title, &str_of(&v["content"]),
+                                    font_size, indent, line_extra, para_extra, &q, &rp);
+                                let _ = crate::store::update_bookshelf_item(&self.book_id, json!({
                                     "lastReadChapterId": self.chapter_id,
                                     "updatedAt": chrono::Utc::now().to_rfc3339(),
-                                }),
-                            );
+                                }));
+                            }
+                        }
+                        Some(Err(e)) => {
+                            ui.label(RichText::new(format!("正文加载失败：{e}")).size(font_size).color(rp.secondary));
+                        }
+                        None => {
+                            ui.label(RichText::new("正在加载正文…").size(font_size).color(rp.secondary));
                         }
                     }
-                    Some(Err(e)) => {
-                        ui.label(RichText::new(format!("正文加载失败：{e}")).size(font_size).color(rp.secondary));
+                });
+            let _ = out;
+        } else {
+            // 滚动模式：多章正文连续拼接，滑到底自动追加下一章
+            let start_idx = idx.unwrap_or(0);
+            if self.continuous.is_empty() || self.continuous_start != start_idx {
+                self.continuous.clear();
+                self.continuous_start = start_idx;
+                self.request_batch(start_idx);
+            }
+            if let Some(res) = self.batch.take_if_ready() {
+                self.batch_pending = false;
+                if let Ok(v) = res {
+                    for ch in v.as_array().into_iter().flatten() {
+                        self.continuous.push((
+                            str_of(&ch["id"]), str_of(&ch["title"]), str_of(&ch["content"]),
+                        ));
                     }
-                    None => {
+                }
+            }
+            let continuous = self.continuous.clone();
+            let out = egui::ScrollArea::vertical()
+                .id_salt(("reader-cont", self.continuous_start, self.book_id.clone()))
+                .auto_shrink([false; 2])
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width().min(max_w));
+                    ui.add_space(12.0);
+                    if continuous.is_empty() {
                         ui.label(RichText::new("正在加载正文…").size(font_size).color(rp.secondary));
+                    } else {
+                        for (cid, title, text) in &continuous {
+                            draw_chapter(ui, chapter_num(cid), title, text,
+                                font_size, indent, line_extra, para_extra, &q, &rp);
+                        }
                     }
+                });
+            let at_bottom = out.state.offset.y + out.inner_rect.height()
+                >= out.content_size.y - 80.0;
+            if at_bottom {
+                let next_batch = self.continuous_start + self.continuous.len();
+                if !self.batch_pending && next_batch < self.chapter_cache.len() {
+                    self.request_batch(next_batch);
                 }
-                ui.add_space(30.0);
-            });
-        // 只有真正滚到底部才自动下一章
-        if go_next {
-            let st = &out.state;
-            if st.offset.y + out.inner_rect.height() >= out.content_size.y - 30.0 {
-                if let Some(nid) = next_id.clone() {
-                    self.chapter_id = nid;
-                    self.content.reset();
+                if let Some((cid, _, _)) = self.continuous.last() {
+                    let _ = crate::store::update_bookshelf_item(&self.book_id, json!({
+                        "lastReadChapterId": cid,
+                        "updatedAt": chrono::Utc::now().to_rfc3339(),
+                    }));
                 }
-            } else {
-                self.bottom_handled.clear();
             }
         }
 
@@ -660,13 +745,15 @@ impl ReaderPage {
             if let Some(pid) = prev_id {
                 if ui.add_sized([80.0, 32.0], egui::Button::new("上一章")).clicked() {
                     self.chapter_id = pid;
-                    self.content.reset();
+                    self.continuous.clear();
+                    self.batch_pending = false;
                 }
             }
             if let Some(nid) = next_id {
                 if ui.add_sized([80.0, 32.0], egui::Button::new("下一章 →")).clicked() {
                     self.chapter_id = nid;
-                    self.content.reset();
+                    self.continuous.clear();
+                    self.batch_pending = false;
                 }
             } else if !self.chapter_cache.is_empty() {
                 ui.label(RichText::new("已是最后一章").size(12.0).color(p.text_secondary));
@@ -694,6 +781,9 @@ pub struct DramaPage {
     rank_session: String,
     rank_items: Vec<Value>,
     rank_has_more: bool,
+    category: String,
+    discover_fallback: AsyncVal<Value>,
+    fallback_tried: bool,
     search_query: String,
     search_results: AsyncVal<Value>,
     drama_items: Vec<Value>,
@@ -728,6 +818,9 @@ impl Default for DramaPage {
             rank_session: String::new(),
             rank_items: Vec::new(),
             rank_has_more: false,
+            category: "推荐".into(),
+            discover_fallback: AsyncVal::new(),
+            fallback_tried: false,
             search_query: String::new(),
             search_results: AsyncVal::new(),
             drama_items: Vec::new(),
@@ -786,13 +879,41 @@ impl DramaPage {
 
     fn load_rank(&mut self, append: bool) {
         if self.rank_done && !append { return; }
+        let cat = self.category.clone();
         let offset = self.rank_offset;
         let session = self.rank_session.clone();
         let seen: Vec<String> = Vec::new();
         self.rank.reset();
         self.rank.poll(move || async move {
-            crate::hongguo::rank("", "", offset, &session, &seen).await
+            if cat == "推荐" {
+                crate::hongguo::rank("", "", offset, &session, &seen).await
+            } else {
+                // 分类页直接用短剧搜索接口，避免榜单该分类为空
+                crate::hongguo::search(&cat, offset).await
+            }
         });
+    }
+
+    /// 榜单为空时回退到热门搜索词，保证「发现」不空白
+    fn start_discover_fallback(&mut self, keyword: &str) {
+        let q = keyword.to_string();
+        self.fallback_tried = true;
+        self.discover_fallback.reset();
+        self.discover_fallback.poll(move || async move {
+            Ok(crate::hongguo::search(&q, 0).await)
+        });
+    }
+
+    fn consume_discover_fallback(&mut self) {
+        if let Some(res) = self.discover_fallback.take_if_ready() {
+            if let Ok(v) = res {
+                if self.rank_items.is_empty() {
+                    self.rank_items = v["items"].as_array().cloned().unwrap_or_default();
+                    self.rank_has_more = v["hasMore"].as_bool().unwrap_or(false);
+                    self.rank_offset = v["nextOffset"].as_u64().unwrap_or(20);
+                }
+            }
+        }
     }
 
     fn consume_rank(&mut self) {
@@ -817,7 +938,10 @@ impl DramaPage {
                     self.rank_offset = v["nextOffset"].as_u64().unwrap_or(self.rank_offset + 20);
                     self.rank_session = crate::util::str_of(&v["session"]);
                 }
-                Err(e) => self.toast = Some(format!("短剧榜单加载失败：{e}")),
+                Err(e) => {
+                    crate::applog!("短剧发现加载失败：{e}");
+                    self.start_discover_fallback("短剧");
+                }
             }
         }
     }
@@ -959,15 +1083,38 @@ impl DramaPage {
         ) {
             self.tab = if tab == "搜索" { DramaTab::Search } else { DramaTab::Discover };
         }
-        ui.add_space(12.0);
+        ui.add_space(10.0);
 
         let mut on_open = None;
         match self.tab {
             DramaTab::Discover => {
+                let cats = ["推荐", "重生", "逆袭", "甜宠", "都市", "古装", "悬疑", "年代"];
+                ui.horizontal_wrapped(|ui| {
+                    for cat in cats {
+                        if ui.selectable_label(self.category == cat, cat).clicked() {
+                            self.category = cat.to_string();
+                            self.rank_items.clear();
+                            self.rank_done = false;
+                            self.rank_offset = 0;
+                            self.rank_session.clear();
+                            self.rank_has_more = false;
+                            self.fallback_tried = false;
+                            self.rank.reset();
+                        }
+                    }
+                });
+                ui.add_space(8.0);
                 if self.rank_items.is_empty() && !self.rank_done {
                     self.load_rank(false);
                 }
                 self.consume_rank();
+                self.consume_discover_fallback();
+                if self.rank_done && self.rank_items.is_empty() && !self.category.is_empty() && self.category != "推荐" {
+                    self.start_discover_fallback(&self.category.clone());
+                }
+                if self.rank_done && self.rank_items.is_empty() && self.category == "推荐" && !self.fallback_tried {
+                    self.start_discover_fallback("短剧");
+                }
                 let ctx = ui.ctx().clone();
                 Self::render_cards(ui, &ctx, &self.rank_items, c.covers, c.dark, &mut on_open);
                 if self.rank_has_more {
@@ -1010,6 +1157,23 @@ impl DramaPage {
             ui.label(RichText::new(msg).size(12.0).color(p.danger));
         }
         action
+    }
+
+    /// 滑到底部自动加载下一批
+    pub fn auto_more(&mut self) {
+        if self.series.is_some() { return; }
+        match self.tab {
+            DramaTab::Discover => {
+                if self.rank_has_more {
+                    self.load_rank(true);
+                }
+            }
+            DramaTab::Search => {
+                if self.drama_has_more && !self.search_query.is_empty() {
+                    self.submit_search(true);
+                }
+            }
+        }
     }
 
     pub fn show(&mut self, c: &mut Ctx<'_>) -> Action {

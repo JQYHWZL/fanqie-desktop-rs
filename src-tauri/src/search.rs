@@ -46,8 +46,8 @@ pub async fn books(api: &AppApi, query: &str, page: i64) -> Value {
         return json!({ "query": "", "books": [], "total": 0, "page": 0, "hasMore": false, "source": "" });
     }
     let page_size = crate::settings::get_i64("searchPageSize", 20).clamp(5, 50);
-    let max_pages = crate::settings::get_i64("searchMaxPages", 10).clamp(1, 50);
-    let page = page.max(0).min(max_pages - 1);
+    let max_pages = crate::settings::get_i64("searchMaxPages", 200).clamp(1, 500);
+    let page = page.max(0);
 
     let mut state = {
         let guard = sessions().lock().unwrap();

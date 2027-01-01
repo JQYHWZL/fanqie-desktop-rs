@@ -143,6 +143,7 @@ pub struct ReaderPalette {
     pub text: Color32,
     pub secondary: Color32,
     pub border: Color32,
+    pub accent_soft: Color32,
 }
 
 pub fn reader_palette(name: &str, dark: bool) -> ReaderPalette {
@@ -159,5 +160,6 @@ pub fn reader_palette(name: &str, dark: bool) -> ReaderPalette {
     };
     ReaderPalette {
         bg: hex(bg), text: hex(text), secondary: hex(secondary), border: hex(border),
+        accent_soft: hex("#EAD9CF"),
     }
 }

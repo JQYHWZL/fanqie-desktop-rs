@@ -248,6 +248,10 @@ pub async fn chat(api: Arc<AppApi>, message: String) -> R<Value> {
         save_history(&messages);
         return Ok(json!({ "reply": final_text, "traces": traces, "mode": mode }));
     };
+    save_history(&[
+        json!({ "role": "user", "content": message }),
+        json!({ "role": "assistant", "content": str_of(&reply["reply"]) }),
+    ]);
     Ok(json!({ "reply": reply["reply"], "traces": reply["traces"], "mode": mode }))
 }
 

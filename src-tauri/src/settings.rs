@@ -18,7 +18,7 @@ pub fn defaults(data: &PathBuf) -> Value {
         "downloadDir": download.to_string_lossy(),
         "downloadFormat": "txt",
         "searchPageSize": 20,
-        "searchMaxPages": 10,
+        "searchMaxPages": 200,
         "dramaAutoNext": true,
         "dramaDanmaku": true,
         "dramaQuality": "",

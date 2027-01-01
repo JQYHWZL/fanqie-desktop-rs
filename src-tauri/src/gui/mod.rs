@@ -238,12 +238,9 @@ impl App {
                 }
                 foot.add_space(8.0);
                 foot.horizontal(|ui| {
-                    if ui.add_sized([58.0, 30.0], egui::Button::new("外观")).clicked() {
-                        let next = match self.appearance.as_str() {
-                            "system" => "light",
-                            "light" => "dark",
-                            _ => "system",
-                        };
+                    let mode_label = if self.dark { "☀ 白天" } else { "☾ 黑夜" };
+                    if ui.add_sized([72.0, 30.0], egui::Button::new(mode_label)).clicked() {
+                        let next = if self.dark { "light" } else { "dark" };
                         let _ = crate::store::save_appearance(next);
                     }
                     if ui.add_sized([58.0, 30.0], egui::Button::new("关于")).clicked() {
@@ -377,7 +374,7 @@ impl eframe::App for App {
             }
 
             // 所有页面统一支持垂直滚动（阅读器页自身还有正文滚动区）
-            let action = egui::ScrollArea::vertical()
+            let scroll = egui::ScrollArea::vertical()
                 .auto_shrink([false; 2])
                 .show(&mut content, |ui| {
                     ui.set_width(content_rect.width());
@@ -402,9 +399,18 @@ impl eframe::App for App {
                         Nav::Agent => self.agent.show(&mut c),
                         Nav::Settings => self.settings.show(&mut c),
                     }
-                })
-                .inner;
-            self.handle(action);
+                });
+            let at_bottom = scroll.state.offset.y + scroll.inner_rect.height()
+                >= scroll.content_size.y - 60.0;
+            self.handle(scroll.inner);
+            // 滑到底部自动续载搜索结果 / 短剧榜单
+            if at_bottom {
+                match self.nav {
+                    Nav::Search => self.search.auto_more(),
+                    Nav::DramaHome => self.drama.auto_more(),
+                    _ => {}
+                }
+            }
         });
 
         if !matches!(self.nav, Nav::DramaHome | Nav::Drama(_, _)) {
