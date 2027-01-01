@@ -15,6 +15,8 @@ pub struct Palette {
     pub border: Color32,
     pub hover_bg: Color32,
     pub active_bg: Color32,
+    pub hover_fill: Color32,
+    pub active_fill: Color32,
     pub danger: Color32,
 }
 
@@ -38,6 +40,8 @@ pub fn palette(dark: bool) -> Palette {
             border: hex("#3A3936"),
             hover_bg: Color32::from_rgba_premultiplied(255, 255, 255, 13),
             active_bg: Color32::from_rgba_premultiplied(255, 255, 255, 20),
+            hover_fill: hex("#2B2A28"),
+            active_fill: hex("#343330"),
             danger: hex("#E5796A"),
         }
     } else {
@@ -54,6 +58,8 @@ pub fn palette(dark: bool) -> Palette {
             border: hex("#E3E0D5"),
             hover_bg: Color32::from_rgba_premultiplied(61, 57, 41, 13),
             active_bg: Color32::from_rgba_premultiplied(61, 57, 41, 20),
+            hover_fill: hex("#EAE7DE"),
+            active_fill: hex("#E3E0D5"),
             danger: hex("#B5412F"),
         }
     }

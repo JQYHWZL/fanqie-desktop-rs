@@ -83,7 +83,8 @@ mod win {
                     Default::default(),
                     w!("STATIC"),
                     w!(""),
-                    WS_CHILD | WS_VISIBLE,
+                    // 默认隐藏，只有进入短剧播放视图时才显示，避免遮挡侧边栏
+                    WS_CHILD,
                     0,
                     0,
                     320,

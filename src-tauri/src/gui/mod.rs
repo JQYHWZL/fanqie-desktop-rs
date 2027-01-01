@@ -150,9 +150,9 @@ impl App {
                     let active = std::mem::discriminant(&self.nav) == std::mem::discriminant(target);
                     let (rect, r) = nav.allocate_exact_size(Vec2::new(196.0, 38.0), egui::Sense::click());
                     let bg = if active {
-                        p.active_bg
+                        p.active_fill
                     } else if r.hovered() {
-                        p.hover_bg
+                        p.hover_fill
                     } else {
                         Color32::TRANSPARENT
                     };
@@ -190,17 +190,31 @@ impl App {
                 } else {
                     "登录番茄账号".to_string()
                 };
-                let account_text = format!("◉  {name}");
-                if foot
-                    .add_sized(
-                        [196.0, 36.0],
-                        egui::Button::new(RichText::new(&account_text).size(13.0))
-                            .fill(p.bg_card)
-                            .stroke(Stroke::new(1.0, p.border))
-                            .corner_radius(CornerRadius::same(8)),
-                    )
-                    .clicked()
-                {
+                let (acct_rect, acct_resp) = foot.allocate_exact_size(Vec2::new(196.0, 36.0), egui::Sense::click());
+                foot.painter().rect_filled(
+                    acct_rect,
+                    CornerRadius::same(8),
+                    if acct_resp.hovered() { p.hover_fill } else { p.bg_card },
+                );
+                foot.painter().rect_stroke(
+                    acct_rect,
+                    CornerRadius::same(8),
+                    Stroke::new(1.0, p.border),
+                    StrokeKind::Inside,
+                );
+                let avatar_center = pos2(acct_rect.left() + 20.0, acct_rect.center().y);
+                foot.painter().circle_filled(avatar_center, 11.0, p.bg_secondary);
+                foot.painter().circle_stroke(avatar_center, 11.0, Stroke::new(1.0, p.border));
+                foot.painter().circle_filled(pos2(avatar_center.x, avatar_center.y - 3.0), 3.0, p.text_secondary);
+                foot.painter().circle_filled(pos2(avatar_center.x, avatar_center.y + 6.0), 5.5, p.text_secondary);
+                foot.painter().text(
+                    pos2(acct_rect.left() + 40.0, acct_rect.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    &name,
+                    egui::FontId::proportional(13.0),
+                    p.text_primary,
+                );
+                if acct_resp.clicked() {
                     if logged {
                         self.go(Nav::Settings);
                     } else {

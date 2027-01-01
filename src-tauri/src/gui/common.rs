@@ -91,12 +91,14 @@ impl CoverCache {
         if url.is_empty() {
             return None;
         }
-        if let Some(t) = self.textures.get(url) {
+        // 旧书架里带签名的地址次日过期，规范化为无签名 CDN 地址
+        let url = crate::account::normalize_cover(url);
+        if let Some(t) = self.textures.get(&url) {
             return Some(t.clone());
         }
-        if !self.pending.contains(url) {
-            self.pending.insert(url.to_string());
-            let u = url.to_string();
+        if !self.pending.contains(&url) {
+            self.pending.insert(url.clone());
+            let u = url.clone();
             let tx = self.tx.clone();
             crate::spawn_bg(async move {
                 let bytes = match reqwest::get(&u).await {
