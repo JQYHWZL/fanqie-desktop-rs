@@ -237,18 +237,15 @@ impl ShelfPage {
             return action;
         }
 
-        let avail = (ui.available_width() - 4.0).max(160.0);
+        let avail = (ui.available_width() - 8.0).max(160.0);
         let cols = ((avail + 20.0) / 180.0).floor().max(1.0) as usize;
         let card_w = (avail - 20.0 * (cols - 1) as f32) / cols as f32;
         let cover_h = card_w * 4.0 / 3.0;
         let covers: &mut CoverCache = &mut *c.covers;
-        egui::Grid::new("shelf-grid")
-            .num_columns(cols)
-            .min_col_width(card_w)
-            .max_col_width(card_w)
-            .spacing(Vec2::new(20.0, 22.0))
-            .show(ui, |ui| {
-                for item in &items {
+        for row in items.chunks(cols) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 20.0;
+                for item in row {
                     let book = &item["book"];
                     let id = str_of(&book["id"]);
                     let title = str_of(&book["title"]);
@@ -308,6 +305,8 @@ impl ShelfPage {
                     );
                 }
             });
+            ui.add_space(22.0);
+        }
         if let Action::None = action {
             crate::gui::pages::action_from_login(c.login_open)
         } else {
@@ -490,15 +489,15 @@ impl SearchPage {
                 muted(ui, &p, &format!("— 共 {} 本，已全部加载 —", self.total));
             }
         } else {
-            let avail = ui.available_width();
+            let avail = (ui.available_width() - 8.0).max(160.0);
             let cols = ((avail + 20.0) / 180.0).floor().max(1.0) as usize;
             let card_w = (avail - 20.0 * (cols - 1) as f32) / cols as f32;
             let cover_h = card_w * 4.0 / 3.0;
             let covers: &mut CoverCache = &mut *c.covers;
-            egui::Grid::new("drama-search-grid")
-                .num_columns(cols).spacing(Vec2::new(20.0, 22.0))
-                .show(ui, |ui| {
-                    for d in &self.dramas {
+            for row in self.dramas.chunks(cols) {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 20.0;
+                    for d in row {
                         let sid = first_id(d, &["id", "series_id"]);
                         let vid = first_id(d, &["firstVideoId", "vid", "video_id"]);
                         let title = str_of(&d["title"]);
@@ -508,6 +507,7 @@ impl SearchPage {
                             Vec2::new(card_w, 0.0),
                             egui::Layout::top_down(egui::Align::Min),
                             |ui| {
+                                ui.set_width(card_w);
                                 let r = ui.allocate_response(Vec2::new(card_w, cover_h), egui::Sense::click());
                                 ui.painter().rect_filled(r.rect, egui::CornerRadius::same(8), p.bg_card);
                                 if let Some(t) = tex {
@@ -526,6 +526,8 @@ impl SearchPage {
                         );
                     }
                 });
+                ui.add_space(22.0);
+            }
             if self.has_more && !self.loading {
                 ui.add_space(14.0);
                 if primary_button(ui, &p, "加载更多短剧").clicked() {
