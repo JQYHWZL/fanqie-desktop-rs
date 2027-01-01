@@ -7,6 +7,7 @@
 - **Aa 排版面板（照原版）**：滚动 / 翻页、字号、行距、段距、缩进、宽度、字体、阅读主题（跟随应用 / 象牙 / 纸张 / 羊皮纸 / 护眼绿 / 雾蓝 / 夜间 / 墨黑）。
 - **书签与书内搜索**：章节书签增删改与一键跳转；按章节标题与当前章节正文搜索并高亮。
 - **扩充设置页**：外观、搜索每页条数、默认下载格式与目录、下载记住目录、阅读排版默认值、Agent 接口配置、MCP 服务开关与端口、数据目录与迁移报告、日志入口。
+- **短剧首页重做**：和书架一样先进入「发现 / 搜索」两栏（3:4 封面网格、榜单与搜索均可「加载更多」），点击具体剧集才进入播放；播放页新增「放大画面 / 还原」剧场模式与「全屏」按钮。
 - **修复短剧播放失败**：`0xC00D36E6 (MF_E_ATTRIBUTENOTFOUND)` 根因是缺少 `MF_MEDIA_ENGINE_CALLBACK` 事件回调属性，已补齐 COM 回调，媒体引擎初始化日志确认为 `OK`。
 - **对外 MCP 服务**：支持 `--mcp` stdio 模式（供 Claude Desktop / WorkBuddy 等直接拉起）与设置页开启的本地 HTTP `http://127.0.0.1:<port>/mcp`（Streamable HTTP / JSON-RPC 2.0），暴露 10 个工具：`search_books`、`book_detail`、`book_chapters`、`read_chapter`、`get_bookshelf`、`add_to_bookshelf`、`download_novel`、`search_dramas`、`drama_episodes`、`login_status`。
 
